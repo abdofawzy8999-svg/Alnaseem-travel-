@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>حسابات النسيم - إبتاح ترافيل</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--b:#17398f;--b2:#2453c7;--o:#f39200;--bg:#f3f5fa;--card:#fff;--line:#e2e6ef;--tx:#1b2333;--mut:#6b7488;--ok:#0f8a4b;--bad:#c62828;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;font-family:Cairo,Tahoma,sans-serif;background:var(--bg);color:var(--tx);font-size:15px}
+a{color:var(--b2);text-decoration:none}
+button,input,select,textarea{font:inherit}
+header{background:#fff;border-bottom:3px solid var(--o);position:sticky;top:0;z-index:20}
+.top{display:flex;align-items:center;gap:14px;padding:8px 16px;flex-wrap:wrap}
+.top img{height:44px}
+nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+nav a{padding:7px 12px;border-radius:9px;color:var(--tx);font-weight:600}
+nav a.on,nav a:hover{background:#e8eefc;color:var(--b)}
+.who{font-size:13px;color:var(--mut);display:flex;gap:8px;align-items:center}
+main{max-width:1250px;margin:0 auto;padding:18px 16px 60px}
+h1{font-size:22px;margin:0 0 14px;color:var(--b)}
+h2{font-size:17px;margin:0 0 10px;color:var(--b)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.stat{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.stat b{display:block;font-size:22px;margin-top:4px}
+.stat span{color:var(--mut);font-size:13px}
+.btn{border:0;background:var(--b);color:#fff;padding:8px 16px;border-radius:9px;cursor:pointer;font-weight:700;white-space:nowrap}
+.btn:hover{background:var(--b2)}
+.btn.o{background:var(--o)}
+.btn.g{background:#eef1f7;color:var(--tx)}
+.btn.red{background:#fde8e8;color:var(--bad)}
+.btn.sm{padding:4px 10px;font-size:13px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:3px;font-weight:600}
+input,select,textarea{width:100%;padding:8px 10px;border:1px solid #cfd5e2;border-radius:8px;background:#fff}
+input:focus,select:focus,textarea:focus{outline:2px solid #bcd0ff;border-color:var(--b2)}
+.f{min-width:0}
+table{width:100%;border-collapse:collapse;background:#fff}
+th,td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:right;vertical-align:middle}
+th{background:#f5f7fc;font-size:13px;color:var(--mut);font-weight:700}
+tr.cl{cursor:pointer}
+tr.cl:hover td{background:#f8faff}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r)}
+.tag{display:inline-block;padding:2px 9px;border-radius:20px;font-size:12px;font-weight:700}
+.open{background:#fff4e0;color:#a35d00}
+.closed{background:#e2f6ea;color:var(--ok)}
+.pos{color:var(--ok)}.neg{color:var(--bad)}.mut{color:var(--mut)}
+.n{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+.lines{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:12px;background:#fbfcff}
+.lines h3{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:8px}
+.ln{display:grid;gap:8px;align-items:end;margin-bottom:8px}
+.ln.s{grid-template-columns:2.2fr .9fr 1.1fr 1.6fr 34px}
+.ln.c{grid-template-columns:2.2fr 1.3fr 1fr .9fr 1fr 34px}
+.ln.p{grid-template-columns:1.8fr 1.8fr .8fr 1fr .8fr 1fr 34px}
+.x{background:#fde8e8;color:var(--bad);border:0;border-radius:8px;height:38px;cursor:pointer;font-weight:800}
+.add{background:var(--o);color:#fff;border:0;border-radius:50%;width:28px;height:28px;font-size:19px;line-height:1;cursor:pointer;font-weight:800}
+.sum{position:sticky;top:80px}
+.sum div{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--line)}
+.sum .big{font-size:18px;font-weight:800}
+.warn{background:#fff4e0;color:#8a5200;padding:8px 12px;border-radius:9px;font-size:13px;margin:8px 0}
+.layout{display:grid;grid-template-columns:1fr 300px;gap:14px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.ln.s,.ln.c,.ln.p{grid-template-columns:1fr 1fr}.sum{position:static}}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tabs button{border:1px solid var(--line);background:#fff;border-radius:20px;padding:5px 14px;cursor:pointer}
+.tabs button.on{background:var(--b);color:#fff;border-color:var(--b)}
+.modal{position:fixed;inset:0;background:#0007;display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;z-index:50;overflow:auto}
+.modal .card{width:min(560px,100%)}
+.toast{position:fixed;bottom:18px;left:18px;background:#1b2333;color:#fff;padding:10px 16px;border-radius:10px;z-index:99;opacity:0;transition:.3s;pointer-events:none}
+.toast.on{opacity:1}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap}
+.thumbs .t{position:relative;border:1px solid var(--line);border-radius:8px;padding:4px;background:#fff;font-size:12px}
+.thumbs img{width:90px;height:90px;object-fit:cover;border-radius:6px;display:block;cursor:pointer}
+.thumbs .t button{position:absolute;top:-8px;left:-8px;border:0;background:var(--bad);color:#fff;border-radius:50%;width:22px;height:22px;cursor:pointer}
+.login{max-width:420px;margin:80px auto;text-align:center}
+.login img{width:280px;margin-bottom:20px}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 16px}
+.kv div span{display:block;color:var(--mut);font-size:12px}
+#print{display:none}
+@media print{
+ body{background:#fff}
+ header,main,.toast,.modal{display:none!important}
+ #print{display:block}
+ @page{size:A4;margin:12mm}
+}
+.rc{font-size:14px;color:#111}
+.rc .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid var(--o);padding-bottom:10px;margin-bottom:12px}
+.rc .hd img{height:70px}
+.rc h2{text-align:center;font-size:20px;margin:10px 0;color:var(--b)}
+.rc table{margin:10px 0}
+.rc th{background:#eef2fb;color:#111}
+.rc .tot{font-weight:800;font-size:15px}
+.rc .sig{display:flex;justify-content:space-between;margin-top:50px}
+.rc .sig div{border-top:1px solid #999;width:200px;text-align:center;padding-top:6px}
+.rc .ft{margin-top:30px;text-align:center;color:#555;font-size:12px;border-top:1px solid #ddd;padding-top:8px}
+</style>
+</head>
+<body>
+<header id="hdr" style="display:none">
+ <div class="top">
+  <img src="logo.png" alt="النسيم - إبتاح ترافيل">
+  <nav id="nav"></nav>
+  <div class="who"><span id="who"></span><button class="btn g sm" id="out">خروج</button></div>
+ </div>
+</header>
+<main id="view"><div class="login"><img src="logo.png" alt=""><p>جاري التحميل…</p></div></main>
+<div id="print"></div>
+<div class="toast" id="toast"></div>
+<script src="../rihlat/config.js?v=18"></script>
+<script type="module" src="app.js?v=1"></script>
+</body>
+</html>
