@@ -293,6 +293,8 @@ function fxCalc(g, src) {
   const on = to && to !== cur; rateI.disabled = toI.disabled = !on; [rateI, toI].forEach(x => (x.closest("div") || x).style.opacity = on ? 1 : .45);
   if (!on) return;
   const r = num(rateI.value), t = num(toI.value);
+  const amtI = q("amount");
+  if (!a && t && r && (src === "toAmount" || src === "xRate")) { amtI.value = r2(cur === "SAR" ? t / r : t * r); return; }
   if (src === "toAmount") { if (a && t) rateI.value = +(cur === "SAR" ? t / a : a / t).toFixed(4); }
   else if (a && r) toI.value = r2(cur === "SAR" ? a * r : a / r);
 }
@@ -437,21 +439,25 @@ function viewHome() {
 }
 const byNew = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.no || "").localeCompare(a.no || "");
 // how much of this operation the customer paid inside it (per currency)
-function payStatus(o) {
+function payStatus(o, B) {
   const due = { EGP: 0, SAR: 0 }, paid = { EGP: 0, SAR: 0 };
   (o.sales || []).filter(l => l.acc === o.customer).forEach(l => due[l.cur] += num(l.amount));
   (o.pays || []).filter(p => p.from === o.customer).forEach(p => paid[p.cur] += num(p.amount));
   const rem = { EGP: r2(due.EGP - paid.EGP), SAR: r2(due.SAR - paid.SAR) };
   const anyDue = due.EGP || due.SAR, anyPaid = paid.EGP || paid.SAR;
-  const st = !anyDue ? "none" : rem.EGP <= 0.01 && rem.SAR <= 0.01 ? "paid" : anyPaid ? "part" : "unpaid";
-  const txt = st === "paid" ? "مدفوعة ✓" : st === "unpaid" ? "مش مدفوعة" : st === "part" ? `باقي ${[rem.EGP > 0.01 ? fmt(rem.EGP) + " ج" : "", rem.SAR > 0.01 ? fmt(rem.SAR) + " ر" : ""].filter(Boolean).join(" + ")}` : "—";
-  return { due, paid, rem, st, txt, html: `<span class="tag ${st === "paid" ? "closed" : st === "part" ? "open" : st === "unpaid" ? "late" : ""}">${txt}</span>` };
+  let st = !anyDue ? "none" : rem.EGP <= 0.01 && rem.SAR <= 0.01 ? "paid" : anyPaid ? "part" : "unpaid";
+  // not paid inside the operation, but the customer's account overall doesn't owe us (prior credit / separate transfers)
+  const cb = B && B[o.customer];
+  if ((st === "part" || st === "unpaid") && cb && (cb.EGP || 0) <= 0.01 && (cb.SAR || 0) <= 0.01) st = "credit";
+  const txt = st === "credit" ? "مغطاة من رصيده ✓" : st === "paid" ? "مدفوعة ✓" : st === "unpaid" ? "مش مدفوعة" : st === "part" ? `باقي ${[rem.EGP > 0.01 ? fmt(rem.EGP) + " ج" : "", rem.SAR > 0.01 ? fmt(rem.SAR) + " ر" : ""].filter(Boolean).join(" + ")}` : "—";
+  return { due, paid, rem, st, txt, html: `<span class="tag ${st === "paid" || st === "credit" ? "closed" : st === "part" ? "open" : st === "unpaid" ? "late" : ""}">${txt}</span>` };
 }
 function opsTable(list) {
   if (!list.length) return `<p class="mut">لا توجد عمليات</p>`;
+  const B = balances();
   return `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>التفاصيل</th><th>البيع ج</th><th>صافي الربح</th><th>الدفع</th><th>الحالة</th></tr>
   ${list.map(o => `<tr class="cl" data-o="${o.id}"><td><b class="n">${esc(o.no)}</b></td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td>
-  <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net, o.calc?.net < 0 ? "neg" : "pos")}</td><td>${payStatus(o).html}</td>
+  <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net, o.calc?.net < 0 ? "neg" : "pos")}</td><td>${payStatus(o, B).html}</td>
   <td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>`;
 }
 function bindRows(root = document) {
@@ -660,9 +666,9 @@ function viewOp(id) {
    <div><span>إجمالي البيع ج</span>${N(c.saleE)}</div><div><span>إجمالي التكلفة ج</span>${N(c.costE)}</div>
    <div class="big"><span>الربح</span>${N(c.profit, c.profit < 0 ? "neg" : "pos")}</div><div><span>العمولات</span>${N(c.commT)}</div>
    <div class="big"><span>صافي الربح</span>${N(c.net, c.net < 0 ? "neg" : "pos")}</div>
-   ${(() => { const ps = payStatus(o), cb = balances()[o.customer] || {}; return `<div><span>دفع العملية</span>${ps.html}</div>
+   ${(() => { const BB = balances(), ps = payStatus(o, BB), cb = BB[o.customer] || {}; return `<div><span>دفع العملية</span>${ps.html}</div>
    <div><span>رصيد العميل الكلي</span><span>${balTxt(cb.EGP || 0, acc(o.customer)?.kind)}${cb.SAR ? " · " + balTxt(cb.SAR, acc(o.customer)?.kind) : ""}</span></div>
-   ${o.status !== "closed" && ps.st === "paid" ? `<p class="warn">العميل دفع تمن العملية كامل — لو الخدمة خلصت دوس "قفل العملية".</p>` : ""}
+   ${o.status !== "closed" && (ps.st === "paid" || ps.st === "credit") ? `<p class="warn">${ps.st === "credit" ? "العميل ليه رصيد عندنا غطّى تمن العملية" : "العميل دفع تمن العملية كامل"} — لو الخدمة خلصت دوس "قفل العملية".</p>` : ""}
    ${o.status === "closed" && (ps.st === "part" || ps.st === "unpaid") && ((cb.EGP || 0) > 0 || (cb.SAR || 0) > 0) ? `<p class="warn">العملية مقفولة ولسه على العميل فلوس (${ps.txt}).</p>` : ""}`; })()}
    <p class="mut" style="font-size:12px">${o.status === "closed" ? "الربح والعمولات نزلت في الحسابات" : "الربح متوقع — هينزل لما تقفل العملية"}</p>
    <p class="mut" style="font-size:12px">أنشأها ${esc(o.createdBy || "")}${o.updatedBy && o.updatedBy !== o.createdBy ? " · عدلها " + esc(o.updatedBy) : ""}</p></div></div></div>`;
@@ -1173,8 +1179,8 @@ function viewMobile() {
    <h3>التكلفة</h3><label>اشتريناها من</label>${pickerHTML("supplier", "", "supplier,expense,company,customer", "المورد / شركة الطيران / الموقع…")}
    <div class="m2"><div><label>التكلفة</label><input name="cost" inputmode="decimal"></div><div><label>العملة</label>${cur("costCur")}</div></div>
    <div class="m2" id="rates" style="display:none"><div><label>سعر الريال للبيع</label><input name="saleRate" inputmode="decimal"></div><div><label>سعر الريال للشراء</label><input name="buyRate" inputmode="decimal"></div></div>
-   <h3>الدفع <small class="mut">(اختياري)</small></h3><div class="m2"><div><label>العميل دفع</label><input name="paid" inputmode="decimal"></div><div><label>العملة</label>${cur("paidCur")}</div></div>
-   <label>الفلوس دخلت فين</label>${pickerHTML("payTo", "", "", "الخزنة / انستا / البنك…")}
+   <h3>الدفع <small class="mut">(اختياري — كل دفعة لوحدها)</small></h3><div id="mpays"></div>
+   <button type="button" class="btn g" id="addPay" style="width:100%;margin-top:8px">+ دفعة تانية</button>
    <label>صورة (التذكرة / الإيصال)</label><input type="file" name="img" accept="image/*,application/pdf" multiple>
    <label class="chk"><input type="checkbox" name="closed"> العملية خلصت (اقفلها ونزل الربح)</label>
    <div class="msum" id="ms"></div>
@@ -1216,12 +1222,27 @@ function viewMobile() {
     return;
   }
   // ticket
+  const payRow = () => `<div class="mpay"><div class="m2"><div><label>العميل دفع</label><input name="pAmt" inputmode="decimal"></div><div><label>بعملة</label><select name="pCur"><option value="EGP">جنيه</option><option value="SAR">ريال</option></select></div></div>
+    <label>الفلوس دخلت فين</label>${pickerHTML("pTo", "", "", "الخزنة / انستا / البنك…")}
+    <div class="pfx" style="display:none"><label>سعر الريال للدفعة دي</label><input name="pRate" inputmode="decimal"><small class="mut pinfo"></small></div>
+    <button type="button" class="x px" style="width:100%;height:30px;margin-top:6px">✕ شيل الدفعة</button></div>`;
+  $("#mpays").insertAdjacentHTML("beforeend", payRow());
+  $("#addPay").onclick = () => { $("#mpays").insertAdjacentHTML("beforeend", payRow()); draw(); };
+  $("#mpays").addEventListener("click", e => { if (e.target.classList.contains("px")) { e.target.closest(".mpay").remove(); draw(); } });
+  // each payment is stored in the sale currency (deducted from the customer) and arrives in the currency actually paid
+  const payLines = () => $$("#mpays .mpay").map(r => {
+    const g = n => r.querySelector(`[name=${n}]`), amt = num(g("pAmt").value), pc = g("pCur").value, sc = q("saleCur").value, rate = num(g("pRate").value);
+    if (!amt) return null;
+    const p = { from: pid(q("customer")), to: pid(g("pTo")), cur: pc, amount: amt, toCur: "", toAmount: 0, _row: r };
+    if (pc !== sc) Object.assign(p, { cur: sc, amount: rate ? r2(sc === "EGP" ? amt * rate : amt / rate) : 0, toCur: pc, toAmount: amt, xRate: rate });
+    return p;
+  }).filter(Boolean);
   const build = () => {
-    const sale = num(q("sale").value), cost = num(q("cost").value), paid = num(q("paid").value);
+    const sale = num(q("sale").value), cost = num(q("cost").value);
     const o = { type: "ticket", date: today(), customer: pid(q("customer")), details: {}, saleRate: num(q("saleRate").value), buyRate: num(q("buyRate").value),
       sales: sale ? [{ acc: pid(q("customer")), cur: q("saleCur").value, amount: sale, note: "" }] : [],
       costs: cost ? [{ acc: pid(q("supplier")), cur: q("costCur").value, amount: cost, note: "" }] : [], comms: [],
-      pays: paid ? [{ from: pid(q("customer")), to: pid(q("payTo")), cur: q("paidCur").value, amount: paid, toCur: "", toAmount: 0 }] : [], note: "" };
+      pays: payLines().map(({ _row, ...p }) => p), note: "" };
     ["pax", "mobile", "pnr", "route", "airline", "travelDate"].forEach(k => { const v = q(k).value.trim(); if (v) o.details[k] = k === "pnr" ? v.toUpperCase() : v; });
     return o;
   };
@@ -1230,8 +1251,15 @@ function viewMobile() {
     const sar = q("saleCur").value === "SAR" || q("costCur").value === "SAR";
     f.querySelector("#rates").style.display = sar ? "" : "none";
     if (sar && !q("saleRate").value && sarRate()) { q("saleRate").value = sarRate(); q("buyRate").value = sarRate(); }
-    const c = calcOp(build());
-    f.querySelector("#ms").innerHTML = `<div><span>البيع</span><b>${fmt(c.saleE)} ج</b></div><div><span>التكلفة</span><b>${fmt(c.costE)} ج</b></div><div><span>الربح</span><b class="${c.profit < 0 ? "neg" : "pos"}">${fmt(c.profit)} ج</b></div>`;
+    const sc = q("saleCur").value;
+    $$("#mpays .mpay").forEach(r => {
+      const pc = r.querySelector("[name=pCur]").value, ri = r.querySelector("[name=pRate]"), box = r.querySelector(".pfx"), amt = num(r.querySelector("[name=pAmt]").value);
+      box.style.display = pc !== sc ? "" : "none";
+      if (pc !== sc && !ri.value) ri.value = num(q("saleRate").value) || sarRate() || "";
+      const rt = num(ri.value); r.querySelector(".pinfo").textContent = pc !== sc && amt && rt ? `= ${fmt(sc === "EGP" ? amt * rt : amt / rt)} ${CUR[sc]} هتتخصم من حساب العميل` : "";
+    });
+    const o = build(), c = calcOp(o), ps = o.customer || q("customer").value ? payStatus({ ...o, customer: o.customer || "x", sales: o.sales.map(l => ({ ...l, acc: o.customer || "x" })), pays: o.pays.map(p => ({ ...p, from: o.customer || "x" })) }) : null;
+    f.querySelector("#ms").innerHTML = `<div><span>البيع</span><b>${fmt(c.saleE)} ج</b></div><div><span>التكلفة</span><b>${fmt(c.costE)} ج</b></div><div><span>الربح</span><b class="${c.profit < 0 ? "neg" : "pos"}">${fmt(c.profit)} ج</b></div>${ps && ps.st !== "none" ? `<div style="grid-column:1/-1"><span>الدفع</span>${ps.html}</div>` : ""}`;
   };
   f.addEventListener("input", draw); f.addEventListener("change", draw); draw();
   q("customer").addEventListener("change", () => setTimeout(() => { const a = acc(pid(q("customer"))); if (a) { if (!q("mobile").value && a.phone) q("mobile").value = a.phone; } if (!q("pax").value) q("pax").value = a ? a.name : q("customer").value.trim(); }, 0));
@@ -1239,7 +1267,9 @@ function viewMobile() {
     if (!q("customer").value.trim()) return toast("اكتب اسم العميل");
     if (!num(q("sale").value)) return toast("اكتب سعر البيع");
     if (num(q("cost").value) && !q("supplier").value.trim()) return toast("اكتب اشتريناها من مين");
-    if (num(q("paid").value) && !q("payTo").value.trim()) return toast("اكتب الفلوس دخلت فين");
+    const pl = payLines();
+    if (pl.some(p => !p._row.querySelector("[name=pTo]").value.trim())) return toast("اكتب كل دفعة دخلت فين");
+    if (pl.some(p => p.toCur && !p.xRate)) return toast("اكتب سعر الريال للدفعة اللي بعملة مختلفة");
     try { await createPending(f, i => i.name === "customer" ? q("mobile").value.trim() : ""); } catch (e) { return toast(e.message); }
     const o = build(), c = calcOp(o); if (c.warn.length) return toast(c.warn[0]);
     $("#msv").disabled = true; $("#msv").textContent = "جاري الحفظ…";
