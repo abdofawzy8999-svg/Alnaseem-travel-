@@ -844,6 +844,18 @@ function viewUsers() {
     await api.commit(W).then(() => toast("تم")).catch(e => toast(e.message));
   };
   $$("[data-d]").forEach(b => b.onclick = () => confirm("حذف صلاحية " + b.dataset.d + "؟") && api.commit([{ col: "accUsers", id: b.dataset.d, del: true }]).then(() => toast("تم الحذف")));
+  $("#view").insertAdjacentHTML("beforeend", `<div class="card"><h2>استيراد حسابات (ملف JSON)</h2><input type="file" id="imf" accept=".json,application/json"> <span id="ims" class="mut"></span></div>`);
+  $("#imf").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    let list; try { list = JSON.parse(await f.text()); } catch (er) { return toast("ملف غير صالح"); }
+    const have = new Set(S.accounts.map(a => a.name.trim()));
+    const add = list.filter(x => x.name && !have.has(String(x.name).trim()));
+    $("#ims").innerHTML = `هيتضاف <b>${add.length}</b> حساب (${list.length - add.length} موجودين بالفعل هيتسابوا) <button class="btn sm" id="imGo">استيراد</button>`;
+    await new Promise(r => $("#imGo").onclick = r);
+    const W = add.map(x => ({ col: "accounts", id: api.newId("accounts"), data: { name: String(x.name).trim(), phone: x.phone || "", kind: KINDS[x.kind] ? x.kind : "customer", note: x.note || "", openEGP: num(x.openEGP), openSAR: num(x.openSAR), oldId: x.old ?? "", createdAt: Date.now(), by: S.email, imported: true } }));
+    $("#ims").textContent = "⏳ جاري الاستيراد…";
+    try { await api.commit(W); $("#ims").textContent = `✅ اتضاف ${W.length} حساب`; window.__imported = W.length; } catch (er) { $("#ims").textContent = "❌ " + er.message; window.__imported = "ERR " + er.message; }
+  };
 }
 
 /* ---------- staff: my commission ---------- */
