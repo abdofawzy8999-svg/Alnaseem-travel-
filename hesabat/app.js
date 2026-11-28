@@ -864,12 +864,20 @@ function collectTplModal() {
     $("#ts", m).onclick = () => saveSettings({ collectMsg: $("#tpl", m).value.trim() }).then(() => { toast("اتحفظت الرسالة"); close(); }).catch(e => toast(e.message));
   });
 }
+// desktop: always reuse ONE WhatsApp Web tab (named window); phone: open the WhatsApp app
+function openWA(waMe) {
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if (mobile) { location.href = waMe; return; }
+  const u = new URL(waMe), phone = u.pathname.replace(/\D/g, ""), text = u.searchParams.get("text") || "";
+  const web = `https://web.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`;
+  const w = window.open(web, "naseem_whatsapp"); if (w) w.focus(); else location.href = web;
+}
 function sendMsgModal(x, phone) {
   modal(`<h2>رسالة واتساب</h2><p class="mut" style="font-size:13px">${esc(x.a.name)} — <span class="n">${esc(phone)}</span> · تقدر تعدل الرسالة قبل الإرسال</p>
   <textarea id="mt" rows="13">${esc(fillMsg(collectTpl(), x))}</textarea><br><br>
   <div class="row"><button class="btn" id="mo" style="background:#25d366">فتح واتساب بالرسالة</button><button class="btn g" id="mc">إلغاء</button></div>`, (m, close) => {
     $("#mc", m).onclick = close;
-    $("#mo", m).onclick = () => { const w = waLink(phone, $("#mt", m).value); if (w) window.open(w, "_blank", "noopener"); close(); };
+    $("#mo", m).onclick = () => { const w = waLink(phone, $("#mt", m).value); if (w) openWA(w); close(); };
   });
 }
 function viewCollect() {
