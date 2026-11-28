@@ -29,7 +29,7 @@ h2{font-size:17px;margin:0 0 10px;color:var(--b)}
 .g4{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .stat{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px}
 .stat b{display:block;font-size:22px;margin-top:4px}
-.stat span{color:var(--mut);font-size:13px}
+.stat>span{color:var(--mut);font-size:13px}
 .btn{border:0;background:var(--b);color:#fff;padding:8px 16px;border-radius:9px;cursor:pointer;font-weight:700;white-space:nowrap}
 .btn:hover{background:var(--b2)}
 .btn.o{background:var(--o)}
@@ -113,6 +113,20 @@ body.mob .top img{height:34px}
 .ocard{padding:12px;margin-bottom:10px;cursor:pointer}.ocard .row{gap:6px}
 .pkh{font-size:12.5px;color:var(--b);background:#eef3ff;border-radius:8px;padding:4px 10px;margin-top:4px}
 .stl{border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:#fbfcff;max-height:260px;overflow:auto}.stl .chk{display:flex!important;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0!important;font-size:14px!important;color:var(--tx)!important}.stl .sa{width:110px;padding:4px 8px;margin-inline-start:auto}
+.liq{position:relative;overflow:hidden;border-radius:var(--r);border:2px solid var(--line);background:#fff;min-height:150px}
+.liq .fill{position:absolute;left:0;right:0;bottom:0;transition:height 1.2s ease;opacity:.85}
+.liq .fill::before,.liq .fill::after{content:"";position:absolute;left:0;right:0;top:-13px;height:14px;background:inherit;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 14'%3E%3Cpath d='M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 V14 H0Z' fill='black'/%3E%3C/svg%3E") repeat-x 0 0/120px 14px;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 14'%3E%3Cpath d='M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 V14 H0Z' fill='black'/%3E%3C/svg%3E") repeat-x 0 0/120px 14px;animation:wave 3s linear infinite}
+.liq .fill::after{opacity:.45;top:-11px;animation-duration:5s;animation-direction:reverse}
+@keyframes wave{from{-webkit-mask-position:0 0;mask-position:0 0}to{-webkit-mask-position:120px 0;mask-position:120px 0}}
+.liq .lq{position:relative;z-index:2;padding:14px}
+.liq .lq>span{display:block;font-size:14px;font-weight:700}
+.liq .lq>b{display:block;font-size:30px;margin-top:6px}
+.liq .lq em{display:inline-block;font-style:normal;font-size:22px;font-weight:800;margin-top:4px;background:#fffc;border-radius:20px;padding:0 12px}
+.liq .lq small{display:block;font-size:12px;margin-top:6px;opacity:.85}
+.liq.lb{border-color:#9db7f5}.liq.lb .fill{background:linear-gradient(#5b8def,#2453c7)}.liq.lb .lq em{color:#2453c7}
+.liq.lg{border-color:#93d9b1}.liq.lg .fill{background:linear-gradient(#3fcf87,#0f8a4b)}.liq.lg .lq em{color:#0f8a4b}
+.liq.lr{border-color:#f3a3a3}.liq.lr .fill{background:linear-gradient(#f36b6b,#c62828)}.liq.lr .lq em{color:#c62828}
+.liq .lq>b,.liq .lq>span{text-shadow:0 0 6px #fff,0 0 2px #fff}
 #print{display:none}
 @media print{
  body{background:#fff}
@@ -144,6 +158,6 @@ body.mob .top img{height:34px}
 <div id="print"></div>
 <div class="toast" id="toast"></div>
 <script src="../rihlat/config.js?v=18"></script>
-<script type="module" src="app.js?v=19"></script>
+<script type="module" src="app.js?v=21"></script>
 </body>
 </html>

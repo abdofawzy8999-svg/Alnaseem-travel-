@@ -422,6 +422,7 @@ async function saveSnapshot() {
 }
 
 /* ---------- home ---------- */
+function posMode() { if (S.posMode) return S.posMode; try { return localStorage.getItem("posMode") || "all"; } catch (e) { return "all"; } }
 function viewHome() {
   const B = balances(), L = lastMoves(), m = monthOf(today()), E = entries();
   const open = S.ops.filter(o => o.status !== "closed");
@@ -435,11 +436,15 @@ function viewHome() {
   $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><button class="btn" id="aiH">✨ إدخال بالكلام</button><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button><button class="btn g" id="nx">💱 تحويل عملة</button><button class="btn g" id="ne">📝 قيد عليه/له</button></div>
   ${AL.length ? `<div class="card alerts"><h2>تنبيهات</h2>${AL.map(a => `<div>${a}</div>`).join("")}</div>` : ""}
   <div class="card"><div class="row"><h2 style="margin:0">المركز المالي دلوقتي</h2><span class="sp"></span><label style="margin:0">سعر الريال للتقارير</label><input id="rate" style="width:100px" inputmode="decimal" value="${rate || ""}"><button class="btn sm g" id="rateS">حفظ</button></div><br>
+   <div class="tabs" id="pcm" style="margin:10px 0">${[["all", "الكل بالجنيه"], ["EGP", "جنيه بس"], ["SAR", "ريال بس"]].map(([k, t]) => `<button data-m="${k}" class="${posMode() === k ? "on" : ""}">${t}</button>`).join("")}</div>
    <div class="grid g4">
-   <div class="stat"><span>فلوس الشركة (خزن + بنوك + عهد)</span><b>${N(toE(P.cash))} ج</b><small class="mut">${fmt(P.cash.EGP)} ج + ${fmt(P.cash.SAR)} ر</small></div>
-   <div class="stat"><span>لينا عند الناس</span><b class="pos">${N(toE(P.in))} ج</b><small class="mut">${fmt(P.in.EGP)} ج + ${fmt(P.in.SAR)} ر</small></div>
-   <div class="stat"><span>علينا للناس</span><b class="neg">${N(toE(P.out))} ج</b><small class="mut">${fmt(P.out.EGP)} ج + ${fmt(P.out.SAR)} ر</small></div>
-   <div class="stat" style="border-color:var(--b)"><span>صافي وضع الشركة (بالمستثمرين)</span><b>${N(toE(P.net))} ج</b><small class="mut">${fmt(P.net.EGP)} ج + ${fmt(P.net.SAR)} ر</small></div>
+   ${(() => {
+     const md = posMode(), v = o => md === "all" ? toE(o) : r2(o[md] || 0), u = md === "SAR" ? "ر" : "ج";
+     const vals = { cash: v(P.cash), in: v(P.in), out: v(P.out) }, tot = Math.abs(vals.cash) + vals.in + vals.out || 1;
+     const card = (k, title, cls) => { const pc = Math.round(Math.abs(vals[k]) / tot * 100); return `<div class="liq ${cls}"><div class="fill" style="height:${Math.max(4, pc)}%"></div><div class="lq"><span>${title}</span><b>${N(vals[k])} ${u}</b><em>${pc}%</em>${md === "all" ? `<small>${fmt(P[k].EGP)} ج + ${fmt(P[k].SAR)} ر</small>` : ""}</div></div>`; };
+     return card("cash", "فلوس الشركة (خزن + بنوك + عهد)", "lb") + card("in", "لينا عند الناس", "lg") + card("out", "علينا للناس", "lr")
+       + `<div class="stat" style="border-color:var(--b)"><span>صافي وضع الشركة (بالمستثمرين)</span><b style="font-size:28px">${N(v(P.net))} ${u}</b>${md === "all" ? `<small class="mut">${fmt(P.net.EGP)} ج + ${fmt(P.net.SAR)} ر</small>` : ""}</div>`;
+   })()}
    ${P.inv.EGP || P.inv.SAR ? `<div class="stat"><span>حقوق المستثمرين (رأس مال + أرباح لسه متصرفتش)</span><b class="neg">${N(toE(P.inv))} ج</b></div>
    <div class="stat" style="border-color:var(--o)"><span>حق الشركة من غير المستثمرين</span><b>${N(toE(P.netOwn))} ج</b></div>` : ""}
   </div></div>
@@ -463,7 +468,8 @@ function viewHome() {
      <tr><th colspan="2">الإجمالي</th><th>${N(P[side].EGP)}</th><th>${N(P[side].SAR)}</th></tr></table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
   }).join("")}</div>
   <div class="card"><h2>آخر العمليات</h2>${opsTable([...S.ops].sort(byNew).slice(0, 10))}</div>`;
-  bindRows(); $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal(); $("#nx").onclick = () => fxModal(); $("#ne").onclick = () => entryModal();
+  bindRows(); $("#pcm").onclick = e => { const b = e.target.closest("button"); if (!b) return; try { localStorage.setItem("posMode", b.dataset.m); } catch (er) { } S.posMode = b.dataset.m; viewHome(); };
+  $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal(); $("#nx").onclick = () => fxModal(); $("#ne").onclick = () => entryModal();
   $("#rateS").onclick = () => { const v = num($("#rate").value); if (!v) return toast("اكتب سعر الريال"); saveSettings({ sarRate: v }).then(() => { toast("تم حفظ سعر الريال"); viewHome(); }).catch(e => toast(e.message)); };
 }
 const byNew = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.no || "").localeCompare(a.no || "");
