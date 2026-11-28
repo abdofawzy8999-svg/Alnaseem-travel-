@@ -15,7 +15,7 @@ const N = (n, cls = "") => `<span class="n ${cls}">${fmt(n)}</span>`;
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const clean = o => JSON.parse(JSON.stringify(o));
 const CUR = { EGP: "جنيه", SAR: "ريال" };
-const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / طيران / فندق", partner: "موظف / شريك (عمولة)", expense: "مصروفات" };
+const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات" };
 const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", other: "أخرى" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
 const DETAILS = {
@@ -75,7 +75,7 @@ function demoApi() {
   const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {} }, L = {};
   const fire = col => (L[col] || []).forEach(cb => cb(Object.entries(mem[col]).map(([id, d]) => ({ id, ...d }))));
   let seq = 0, cnt = { op: 0, tr: 0 };
-  const seed = [["c1", "الخزينة - كاش", "cash"], ["b1", "إنستاباي / بنك", "bank"], ["s1", "مصر للطيران", "supplier"], ["s2", "وكيل التأشيرات - الرياض", "supplier"], ["p1", "أحمد (موظف)", "partner"], ["k1", "محمد علي", "customer", "01001234567"], ["k2", "شركة الأمل للمقاولات", "company", "0225551234"]];
+  const seed = [["c1", "الخزينة - كاش", "cash"], ["b1", "إنستاباي / بنك", "bank"], ["s1", "مصر للطيران", "supplier"], ["s2", "وكيل التأشيرات - الرياض", "supplier"], ["p1", "أحمد (موظف)", "partner"], ["u1", "عهدة أحمد", "custody"], ["k1", "محمد علي", "customer", "01001234567"], ["k2", "شركة الأمل للمقاولات", "company", "0225551234"]];
   seed.forEach(([id, name, kind, phone]) => mem.accounts[id] = { name, kind, phone: phone || "", createdAt: Date.now() });
   return {
     onAuth: cb => setTimeout(() => cb({ email: OWNER || "demo@x", displayName: "تجربة" }), 50),
@@ -131,10 +131,11 @@ function pushMove(E, p, date, ref, opId, trId) {
 function balances() {
   const B = {};
   for (const e of entries()) { const b = B[e.acc] = B[e.acc] || { EGP: 0, SAR: 0 }; b[e.cur] += e.amt; }
+  for (const a of S.accounts) if (a.openEGP || a.openSAR) { const b = B[a.id] = B[a.id] || { EGP: 0, SAR: 0 }; b.EGP += a.openEGP || 0; b.SAR += a.openSAR || 0; }
   for (const k in B) { B[k].EGP = r2(B[k].EGP); B[k].SAR = r2(B[k].SAR); }
   return B;
 }
-const isMoney = k => k === "cash" || k === "bank";
+const isMoney = k => k === "cash" || k === "bank" || k === "custody";
 function balTxt(v, kind) {
   if (!v) return `<span class="mut">0</span>`;
   if (isMoney(kind)) return N(v, v < 0 ? "neg" : "");
@@ -214,7 +215,7 @@ function pickerHTML(name, val, kinds, ph = "اختر حساب…") {
   return `<div class="pk" data-kinds="${kinds || ""}"><input name="${name}" list="dl-${kinds || "all"}" data-id="${val || ""}" value="${a ? esc(accLabel(a)) : ""}" placeholder="${ph}" autocomplete="off"></div>`;
 }
 function datalists() {
-  const sets = { all: "", money: "cash,bank", cust: "customer,company", sup: "supplier,expense", part: "partner" };
+  const sets = { all: "", cust: "customer,company,supplier", sup: "supplier,expense,company,customer", part: "partner,company,supplier,customer" };
   return Object.entries(sets).map(([k, ks]) => `<datalist id="dl-${ks || "all"}">${S.accounts.filter(a => !ks || ks.split(",").includes(a.kind)).sort((a, b) => a.name.localeCompare(b.name, "ar")).map(a => `<option value="${esc(accLabel(a))}">${KINDS[a.kind]}</option>`).join("")}</datalist>`).join("");
 }
 function refreshPickers() { const d = $("#dls"); if (d) d.innerHTML = datalists(); }
@@ -245,7 +246,7 @@ function accountModal(a = {}, done) {
    <div><label>الموبايل</label><input id="ap" value="${esc(a.phone || "")}" inputmode="tel"></div>
    <div><label>النوع</label><select id="ak">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${a.kind === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
    <div><label>ملاحظات</label><input id="ao" value="${esc(a.note || "")}"></div>
-   <div><label>رصيد افتتاحي جنيه (عليه +  / له −)</label><input id="ae" value="${a.openEGP || ""}" inputmode="decimal"></div>
+   <div><label>رصيد افتتاحي جنيه (فلوس موجودة أو عليه لينا: + · له عندنا: −)</label><input id="ae" value="${a.openEGP || ""}" inputmode="decimal"></div>
    <div><label>رصيد افتتاحي ريال</label><input id="as" value="${a.openSAR || ""}" inputmode="decimal"></div>
   </div><br><div class="row"><button class="btn" id="sv">حفظ</button><button class="btn g" id="cx">إلغاء</button></div>`, (m, close) => {
     $("#cx", m).onclick = close; $("#an", m).focus();
@@ -270,16 +271,26 @@ function viewHome() {
   const open = S.ops.filter(o => o.status !== "closed");
   const sumF = (arr, f) => r2(arr.reduce((s, o) => s + (o.calc?.[f] || 0), 0));
   const money = S.accounts.filter(a => isMoney(a.kind));
-  const owe = S.accounts.filter(a => (a.kind === "customer" || a.kind === "company") && ((B[a.id]?.EGP || 0) + (a.openEGP || 0) > 0 || (B[a.id]?.SAR || 0) + (a.openSAR || 0) > 0));
+  const bal = (id, c) => B[id]?.[c] || 0;
+  const owe = S.accounts.filter(a => !isMoney(a.kind) && a.kind !== "expense" && (bal(a.id, "EGP") > 0 || bal(a.id, "SAR") > 0));
+  const P = { cash: { EGP: 0, SAR: 0 }, in: { EGP: 0, SAR: 0 }, out: { EGP: 0, SAR: 0 } };
+  for (const a of S.accounts) for (const c of ["EGP", "SAR"]) { const v = bal(a.id, c); if (isMoney(a.kind)) P.cash[c] += v; else if (a.kind !== "expense") { if (v > 0) P.in[c] += v; else P.out[c] -= v; } }
+  const two = o => `${N(o.EGP)} ج${o.SAR ? `<br>${N(o.SAR)} ر` : ""}`;
   $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button></div>
   <div class="grid g4">
    <div class="stat"><span>صافي ربح الشهر (عمليات مقفولة)</span><b class="pos">${N(sumF(closedM, "net"))} ج</b></div>
    <div class="stat"><span>إجمالي ربح الشهر قبل العمولات</span><b>${N(sumF(closedM, "profit"))} ج</b></div>
    <div class="stat"><span>عمليات مفتوحة (${open.length}) - ربح متوقع</span><b style="color:#a35d00">${N(sumF(open, "net"))} ج</b></div>
-   <div class="stat"><span>عملاء عليهم فلوس</span><b>${owe.length}</b></div>
+   <div class="stat"><span>حسابات عليها فلوس لينا</span><b>${owe.length}</b></div>
   </div><br>
+  <div class="card"><h2>المركز المالي للشركة</h2><div class="grid g4">
+   <div class="stat"><span>فلوس الشركة (خزن + بنوك + عهد موظفين)</span><b>${two(P.cash)}</b></div>
+   <div class="stat"><span>لينا عند الناس (عملاء/موردين/موظفين)</span><b class="pos">${two(P.in)}</b></div>
+   <div class="stat"><span>علينا للناس (موردين/عمولات/مقدمات)</span><b class="neg">${two(P.out)}</b></div>
+   <div class="stat"><span>الصافي (فلوسنا + لينا − علينا)</span><b>${two({ EGP: r2(P.cash.EGP + P.in.EGP - P.out.EGP), SAR: r2(P.cash.SAR + P.in.SAR - P.out.SAR) })}</b></div>
+  </div></div>
   <div class="grid g2">
-   <div class="card"><h2>الخزينة والبنوك</h2>${money.length ? `<table><tr><th>الحساب</th><th>جنيه</th><th>ريال</th></tr>${money.map(a => `<tr class="cl" data-a="${a.id}"><td>${esc(a.name)}</td><td>${N((B[a.id]?.EGP || 0) + (a.openEGP || 0))}</td><td>${N((B[a.id]?.SAR || 0) + (a.openSAR || 0))}</td></tr>`).join("")}</table>` : `<p class="mut">اعمل حساب خزينة أو بنك من صفحة الحسابات</p>`}</div>
+   <div class="card"><h2>الخزن والبنوك والعهد</h2>${money.length ? `<table><tr><th>الحساب</th><th>النوع</th><th>جنيه</th><th>ريال</th></tr>${money.map(a => `<tr class="cl" data-a="${a.id}"><td>${esc(a.name)}</td><td class="mut">${KINDS[a.kind]}</td><td>${N(bal(a.id, "EGP"))}</td><td>${N(bal(a.id, "SAR"))}</td></tr>`).join("")}<tr><th colspan="2">الإجمالي</th><th>${N(P.cash.EGP)}</th><th>${N(P.cash.SAR)}</th></tr></table>` : `<p class="mut">اعمل حساب خزينة أو بنك من صفحة الحسابات</p>`}</div>
    <div class="card"><h2>عمليات مفتوحة</h2>${opsTable(open.slice(0, 8))}</div>
   </div>
   <div class="card"><h2>آخر العمليات</h2>${opsTable([...S.ops].sort(byNew).slice(0, 10))}</div>`;
@@ -332,7 +343,7 @@ function viewOpForm(op) {
    <div class="card"><div class="grid g4">
     <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div><label>التاريخ</label><input type="date" name="date" value="${esc(op.date)}"></div>
-    <div style="grid-column:span 2"><label>العميل (اسم أو موبايل) — مش موجود؟ اكتب الاسم وهيتعمل حساب</label>${pickerHTML("customer", op.customer, "customer,company", "ابحث باسم العميل أو رقمه…")}</div>
+    <div style="grid-column:span 2"><label>العميل (اسم أو موبايل) — مش موجود؟ اكتب الاسم وهيتعمل حساب</label>${pickerHTML("customer", op.customer, "customer,company,supplier", "ابحث باسم العميل أو رقمه…")}</div>
    </div><br><div class="grid g4" id="det"></div></div>
    <div class="card"><div class="grid g4">
     <div><label>سعر الريال للبيع (معامل البيع)</label><input name="saleRate" inputmode="decimal" value="${op.saleRate || ""}" placeholder="مثلاً 13.25"></div>
@@ -351,9 +362,9 @@ function viewOpForm(op) {
   const lineHTML = (k, l = {}) => {
     const cur = n => `<div><label>العملة</label><select name="cur">${["EGP", "SAR"].map(c => `<option value="${c}" ${(l[n] || "EGP") === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div>`;
     const X = `<button type="button" class="x" title="حذف">✕</button>`;
-    if (k === "sales") return `<div class="ln s" data-k="sales"><div><label>على حساب</label>${pickerHTML("acc", l.acc || pid(Q("customer")), "customer,company")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
-    if (k === "costs") return `<div class="ln s" data-k="costs"><div><label>المورد</label>${pickerHTML("acc", l.acc, "supplier,expense")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
-    if (k === "comms") return `<div class="ln c" data-k="comms"><div><label>لمين</label>${pickerHTML("acc", l.acc, "partner")}</div><div><label>نوع العمولة</label><select name="mode">${Object.entries(MODES).map(([m, t]) => `<option value="${m}" ${(l.mode || "profit") === m ? "selected" : ""}>${t}</option>`).join("")}</select></div><div><label>القيمة (% أو مبلغ)</label><input name="value" inputmode="decimal" value="${l.value ?? ""}"></div>${cur("cur")}<div><label>= بالجنيه</label><input name="calc" disabled></div>${X}</div>`;
+    if (k === "sales") return `<div class="ln s" data-k="sales"><div><label>على حساب</label>${pickerHTML("acc", l.acc || pid(Q("customer")), "customer,company,supplier")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
+    if (k === "costs") return `<div class="ln s" data-k="costs"><div><label>المورد</label>${pickerHTML("acc", l.acc, "supplier,expense,company,customer")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
+    if (k === "comms") return `<div class="ln c" data-k="comms"><div><label>لمين</label>${pickerHTML("acc", l.acc, "partner,company,supplier,customer")}</div><div><label>نوع العمولة</label><select name="mode">${Object.entries(MODES).map(([m, t]) => `<option value="${m}" ${(l.mode || "profit") === m ? "selected" : ""}>${t}</option>`).join("")}</select></div><div><label>القيمة (% أو مبلغ)</label><input name="value" inputmode="decimal" value="${l.value ?? ""}"></div>${cur("cur")}<div><label>= بالجنيه</label><input name="calc" disabled></div>${X}</div>`;
     return `<div class="ln p" data-k="pays"><div><label>من حساب</label>${pickerHTML("from", l.from || pid(Q("customer")), "")}</div><div><label>إلى حساب</label>${pickerHTML("to", l.to, "")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div>
      <div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option>${["EGP", "SAR"].map(c => `<option value="${c}" ${l.toCur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div><div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${l.toAmount ?? ""}" placeholder="لو عملة مختلفة"></div>${X}</div>`;
   };
@@ -561,7 +572,7 @@ function viewAccounts() {
     accF.q = $("#q").value.trim(); const q = accF.q.toLowerCase();
     const list = S.accounts.filter(a => (!accF.k || a.kind === accF.k) && (!q || (a.name + " " + (a.phone || "")).toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name, "ar"));
     $("#res").innerHTML = list.length ? `<div class="tw"><table><tr><th>الاسم</th><th>الموبايل</th><th>النوع</th><th>رصيد جنيه</th><th>رصيد ريال</th><th>عمليات</th></tr>
-    ${list.map(a => { const b = B[a.id] || {}; return `<tr class="cl" data-a="${a.id}"><td><b>${esc(a.name)}</b></td><td class="n">${esc(a.phone || "")}</td><td>${KINDS[a.kind]}</td><td>${balTxt(r2((b.EGP || 0) + (a.openEGP || 0)), a.kind)}</td><td>${balTxt(r2((b.SAR || 0) + (a.openSAR || 0)), a.kind)}</td><td>${S.ops.filter(o => o.customer === a.id).length || ""}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا توجد نتائج</p>`;
+    ${list.map(a => { const b = B[a.id] || {}; return `<tr class="cl" data-a="${a.id}"><td><b>${esc(a.name)}</b></td><td class="n">${esc(a.phone || "")}</td><td>${KINDS[a.kind]}</td><td>${balTxt(b.EGP || 0, a.kind)}</td><td>${balTxt(b.SAR || 0, a.kind)}</td><td>${S.ops.filter(o => o.customer === a.id).length || ""}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا توجد نتائج</p>`;
     bindRows($("#res"));
   };
   $("#tb").onclick = e => { if (e.target.dataset.k === undefined) return; accF.k = e.target.dataset.k; $$("#tb button").forEach(b => b.classList.toggle("on", b === e.target)); run(); };
@@ -577,7 +588,7 @@ function viewAcc(id) {
   E.forEach(e => { e.cur === "EGP" ? bE += e.amt : bS += e.amt; rows.push({ ...e, bE: r2(bE), bS: r2(bS) }); });
   const myOps = S.ops.filter(o => o.customer === id).sort(byNew);
   const sum = (k, f) => r2(E.filter(f).reduce((s, e) => s + (e.cur === k ? Math.abs(e.amt) : 0), 0));
-  const isC = a.kind === "customer" || a.kind === "company";
+  const isC = a.kind === "customer" || a.kind === "company" || a.kind === "supplier";
   const spent = myOps.reduce((s, o) => (s.EGP += o.calc?.cost?.EGP || 0, s.SAR += o.calc?.cost?.SAR || 0, s), { EGP: 0, SAR: 0 });
   $("#view").innerHTML = `<div class="row"><h1>${esc(a.name)}</h1><span class="tag open">${KINDS[a.kind]}</span><span class="n mut">${esc(a.phone || "")}</span><span class="sp"></span>
    <button class="btn g" id="ed">تعديل</button><button class="btn" id="nt">تحويل</button>${isC ? `<a class="btn o" href="#/op/new" id="no">+ عملية لهذا العميل</a>` : ""}<button class="btn g" id="ps">طباعة كشف حساب</button></div>
