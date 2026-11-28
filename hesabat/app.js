@@ -199,7 +199,7 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
 }
@@ -212,7 +212,7 @@ function refresh() {
 }
 function route() {
   const h = location.hash.replace(/^#\/?/, "") || (S.role === "full" ? (innerWidth < 700 ? "m" : "home") : S.staffId ? "me" : "mine");
-  document.body.classList.toggle("mob", h === "m");
+  document.body.classList.toggle("mob", h === "m" || (h === "open" && innerWidth < 700));
   $$("#nav a").forEach(a => a.classList.toggle("on", h === a.dataset.h || h.startsWith(a.dataset.h + "/") && a.dataset.h !== "op/new"));
   const [p, id, sub] = h.split("/");
   if (S.role !== "full") return S.staffId ? viewMe() : viewMine();
@@ -229,6 +229,7 @@ function route() {
   else if (p === "transfers") viewTransfers();
   else if (p === "reports") viewReports();
   else if (p === "collect") viewCollect();
+  else if (p === "open") viewOpen();
   else if (p === "staff") viewStaff();
   else if (p === "close") viewClose();
   else if (p === "users") viewUsers();
@@ -240,7 +241,7 @@ function route() {
 const accLabel = a => `${a.name}${a.phone ? " — " + a.phone : ""}`;
 function pickerHTML(name, val, kinds, ph = "اختر حساب…") {
   const a = acc(val), nw = !a && typeof val === "string" && val.startsWith("new:") ? val.slice(4) : "";
-  return `<div class="pk" data-kinds="${kinds || ""}" ${nw ? "data-new" : ""}><input name="${name}" list="dl-${kinds || "all"}" data-id="${a ? a.id : ""}" value="${a ? esc(accLabel(a)) : esc(nw)}" placeholder="${ph}" autocomplete="off"></div>`;
+  return `<div class="pk" data-kinds="${kinds || ""}" ${nw ? "data-new" : ""}><input name="${name}" data-id="${a ? a.id : ""}" value="${a ? esc(accLabel(a)) : esc(nw)}" placeholder="${ph}" autocomplete="off"></div>`;
 }
 // find an existing account by typed text / name / phone
 function findAcc(text, phone) {
@@ -1186,7 +1187,7 @@ function viewMobile() {
     ...S.transfers.filter(t => t.by === S.email && t.date === today()).map(t => ({ t: "tr", d: t, k: t.createdAt || 0 }))].sort((a, b) => b.k - a.k);
   const cur = n => `<select name="${n}"><option value="EGP">جنيه</option><option value="SAR">ريال</option></select>`;
   $("#view").innerHTML = `<div id="dls">${datalists()}</div>
-  <div class="mtabs"><button data-t="ticket" class="${mTab === "ticket" ? "on" : ""}">✈️ تذكرة</button><button data-t="transfer" class="${mTab === "transfer" ? "on" : ""}">💸 تحويل</button><button data-t="ai" class="ai">✨ بالكلام</button></div>
+  <div class="mtabs"><button data-t="ticket" class="${mTab === "ticket" ? "on" : ""}">✈️ تذكرة</button><button data-t="transfer" class="${mTab === "transfer" ? "on" : ""}">💸 تحويل</button><button data-t="ai" class="ai">✨ بالكلام</button><button data-t="open">📂 المفتوحة <small>(${S.ops.filter(o => o.status !== "closed").length})</small></button></div>
   ${mTab === "ticket" ? `<form id="mf" class="mform" autocomplete="off">
    <label>العميل (اسم أو موبايل)</label>${pickerHTML("customer", "", "customer,company,supplier", "اكتب اسم العميل…")}
    <div class="m2"><div><label>موبايل</label><input name="mobile" inputmode="tel"></div><div><label>اسم المسافر</label><input name="pax"></div></div>
@@ -1217,7 +1218,7 @@ function viewMobile() {
     ? `<div class="mrow"><b>✈️ ${esc(x.d.no)}</b> ${esc(accName(x.d.customer))} ${esc(x.d.details?.pnr || "")}<span>${fmt(x.d.calc?.saleE)} ج · ربح ${fmt(x.d.calc?.net)}</span></div>`
     : `<div class="mrow"><b>💸 ${esc(x.d.no)}</b> ${esc(accName(x.d.from))} ← ${esc(accName(x.d.to))}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`).join("") : `<p class="mut">لسه مفيش</p>`}
    <p style="margin-top:10px"><a href="#/home">فتح النظام الكامل ←</a></p></div>`;
-  $(".mtabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.t === "ai") return aiModal(); mTab = b.dataset.t; viewMobile(); };
+  $(".mtabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.t === "ai") return aiModal(); if (b.dataset.t === "open") { location.hash = "#/open"; return; } mTab = b.dataset.t; viewMobile(); };
   const f = $("#mf"), q = n => f.querySelector(`[name=${n}]`);
   bindPickers(f);
   f.addEventListener("input", () => { S.dirty = true; });
@@ -1474,6 +1475,73 @@ document.addEventListener("change", e => {
   if (!b || !b.classList?.contains("fclr")) { b = document.createElement("button"); b.type = "button"; b.className = "btn red sm fclr"; b.style.marginTop = "6px"; i.after(b); b.onclick = () => { i.value = ""; i.dispatchEvent(new Event("change", { bubbles: true })); }; }
   b.style.display = i.files.length ? "" : "none"; b.textContent = `✕ شيل ${i.files.length > 1 ? "الـ " + i.files.length + " ملفات" : "الملف"}`;
 }, true);
+
+/* ---------- account autocomplete (works on phones, Arabic-insensitive) ---------- */
+const normAr = x => String(x || "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[ًٌٍَُِّْـ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+function acMatches(text, kinds) {
+  const t = normAr(text), digits = String(text || "").replace(/\D/g, "");
+  if (!t) return [];
+  const ks = (kinds || "").split(",").filter(Boolean);
+  const B = balances();
+  return S.accounts.map(a => {
+    const n = normAr(a.name), ph = (a.phone || "").replace(/\D/g, "");
+    let sc = n.startsWith(t) ? 3 : n.split(" ").some(w => w.startsWith(t)) ? 2 : n.includes(t) ? 1 : (digits.length >= 3 && ph.includes(digits)) ? 2 : 0;
+    if (!sc) return null;
+    if (ks.length && ks.includes(a.kind)) sc += 1.5;
+    return { a, sc, b: B[a.id] || {} };
+  }).filter(Boolean).sort((x, y) => y.sc - x.sc || x.a.name.localeCompare(y.a.name, "ar")).slice(0, 8);
+}
+function acClose() { $$(".ac").forEach(x => x.remove()); }
+document.addEventListener("input", e => {
+  const i = e.target; if (!(i instanceof HTMLInputElement) || !i.closest(".pk")) return;
+  i.removeAttribute("list"); i.closest(".pk").querySelectorAll(".ac").forEach(x => x.remove());
+  const pk = i.closest(".pk"), res = acMatches(i.value, pk.dataset.kinds);
+  if (!res.length) return;
+  const box = document.createElement("div"); box.className = "ac";
+  box.innerHTML = res.map(({ a, b }) => `<div data-id="${a.id}"><b>${esc(a.name)}</b><small>${esc(a.phone || "")} · ${KINDS[a.kind] || ""}${b.EGP ? ` · ${b.EGP > 0 ? "عليه" : "له"} ${fmt(Math.abs(b.EGP))}` : ""}</small></div>`).join("");
+  pk.appendChild(box);
+  box.addEventListener("pointerdown", ev => ev.preventDefault()); // keep focus so the box isn't closed before the tap lands
+  box.addEventListener("click", ev => {
+    const d = ev.target.closest("[data-id]"); if (!d) return; ev.preventDefault(); ev.stopPropagation();
+    const a = acc(d.dataset.id); i.value = accLabel(a); i.dataset.id = a.id; pk.removeAttribute("data-new"); acClose();
+    i.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+});
+document.addEventListener("focusout", e => { const pk = e.target.closest?.(".pk"); if (pk) setTimeout(() => { if (!pk.contains(document.activeElement)) pk.querySelectorAll(".ac").forEach(x => x.remove()); }, 150); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") acClose(); });
+
+/* ---------- open (unfinished) operations ---------- */
+let opnQ = "", opnT = "";
+function viewOpen() {
+  const B = balances(), mob = document.body.classList.contains("mob") || innerWidth < 700;
+  $("#view").innerHTML = `<div class="row"><h1>العمليات المفتوحة</h1><span class="sp"></span>${mob ? `<a class="btn g sm" href="#/m">← الإدخال السريع</a>` : ""}</div>
+  <div class="card row"><input id="oq" style="flex:1;min-width:200px" placeholder="ابحث: اسم العميل، موبايل، رقم القيد، PNR، المسافر، الموظف…" value="${esc(opnQ)}">
+   <select id="ot" style="width:auto"><option value="">كل الأنواع</option>${Object.entries(TYPES).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></div><div id="or"></div>`;
+  $("#ot").value = opnT;
+  const run = () => {
+    opnQ = $("#oq").value.trim(); opnT = $("#ot").value; const q = normAr(opnQ), qd = opnQ.replace(/\D/g, "");
+    const list = S.ops.filter(o => o.status !== "closed" && (!opnT || o.type === opnT) && (!q || (() => {
+      const a = acc(o.customer) || {}; const hay = normAr([o.no, a.name, o.staffName, staffBy(o.staffId)?.name, ...Object.values(o.details || {})].join(" "));
+      return hay.includes(q) || (qd.length >= 3 && [a.phone, o.details?.mobile].some(p => String(p || "").replace(/\D/g, "").includes(qd)));
+    })())).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    const tot = list.reduce((s, o) => s + (o.calc?.net || 0), 0);
+    $("#or").innerHTML = `<p class="mut">${list.length} عملية مفتوحة · ربح متوقع ${fmt(tot)} ج</p>` + (list.length ? (mob
+      ? list.map(o => { const ps = payStatus(o, B), d = daysSince(o.date); return `<div class="card ocard" data-o="${o.id}"><div class="row"><b class="n">${esc(o.no)}</b><span class="tag ${d > 7 ? "late" : "open"}">${d} يوم</span><span class="sp"></span>${ps.html}</div>
+        <div>${TYPES[o.type] || ""} — <b>${esc(accName(o.customer))}</b> ${esc(acc(o.customer)?.phone || "")}</div><div class="mut" style="font-size:13px">${esc([o.details?.pax, o.details?.pnr, o.details?.route, staffBy(o.staffId)?.name].filter(Boolean).join(" · "))}</div>
+        <div class="row" style="margin-top:6px"><span>بيع ${fmt(o.calc?.saleE)} · ربح ${fmt(o.calc?.net)}</span><span class="sp"></span><button class="btn sm o" data-close="${o.id}">قفل ✓</button></div></div>`; }).join("")
+      : `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>من كام يوم</th><th>النوع</th><th>العميل</th><th>الموبايل</th><th>التفاصيل</th><th>الموظف</th><th>البيع</th><th>الربح المتوقع</th><th>الدفع</th><th></th></tr>
+      ${list.map(o => { const d = daysSince(o.date); return `<tr class="cl" data-o="${o.id}"><td class="n"><b>${esc(o.no)}</b></td><td class="n">${esc(o.date)}</td><td><span class="tag ${d > 7 ? "late" : "open"}">${d} يوم</span></td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td><td class="n">${esc(acc(o.customer)?.phone || o.details?.mobile || "")}</td><td>${esc([o.details?.pax, o.details?.pnr, o.details?.route].filter(Boolean).join(" · "))}</td><td>${esc(staffBy(o.staffId)?.name || "")}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net)}</td><td>${payStatus(o, B).html}</td><td><button class="btn sm o" data-close="${o.id}">قفل ✓</button></td></tr>`; }).join("")}</table></div>`)
+      : `<p class="mut">مفيش عمليات مفتوحة${q ? " بالبحث ده" : ""} 👍</p>`);
+    bindRows($("#or")); $$(".ocard").forEach(c => c.onclick = () => location.hash = "#/op/" + c.dataset.o);
+    $$("[data-close]").forEach(b => b.onclick = async e => {
+      e.stopPropagation(); const o = S.ops.find(x => x.id === b.dataset.close); if (!o) return;
+      const d = { ...o, status: "closed", closedDate: today() }; delete d.id;
+      const W = [{ col: "ops", id: o.id, data: d }]; (o.calc?.comms || []).forEach((cm, i) => W.push({ col: "comms", id: `${o.id}_${i}`, data: commMirror(d, cm, o.id) }));
+      b.disabled = true; try { await api.commit(W); toast(`اتقفلت ${o.no} ونزل ربحها`); } catch (er) { toast(er.message); b.disabled = false; }
+    });
+  };
+  $("#oq").oninput = run; $("#ot").onchange = run; run(); if (!mob) $("#oq").focus();
+}
 
 boot();
 if (DEMO) window.__t = { applyAI };

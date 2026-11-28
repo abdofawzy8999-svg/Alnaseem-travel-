@@ -88,10 +88,10 @@ tr.cl:hover td{background:#f8faff}
 .kv div span{display:block;color:var(--mut);font-size:12px}
 
 /* mobile quick entry */
-body.mob nav a:not([data-h="m"]):not([data-h="home"]){display:none}
+body.mob nav a:not([data-h="m"]):not([data-h="home"]):not([data-h="open"]){display:none}
 body.mob main{max-width:560px;padding:10px 12px 60px}
 body.mob .top img{height:34px}
-.mtabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px}
+.mtabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
 .mtabs button{border:1px solid var(--line);background:#fff;border-radius:12px;padding:12px 6px;font-size:16px;font-weight:700;cursor:pointer}
 .mtabs button.on{background:var(--b);color:#fff;border-color:var(--b)}
 .mtabs button.ai{background:#fff4e0;color:#8a5200;border-color:#f5c98a}
@@ -108,6 +108,9 @@ body.mob .top img{height:34px}
 .btn.big{width:100%;padding:14px;font-size:17px;border-radius:12px}
 .mrow{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14px}.mrow span{margin-inline-start:auto;color:var(--mut)}
 @media(max-width:700px){.top{gap:8px;padding:6px 10px}nav a{padding:5px 8px;font-size:14px}.who span{display:none}.modal .card{padding:12px}}
+.ac{position:absolute;top:100%;right:0;left:0;z-index:40;background:#fff;border:1px solid var(--b2);border-radius:10px;box-shadow:0 8px 24px #0002;max-height:300px;overflow:auto;margin-top:2px}
+.ac div{padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}.ac div:hover,.ac div:active{background:#eef3ff}.ac b{display:block;font-size:15px}.ac small{color:var(--mut);font-size:12px}
+.ocard{padding:12px;margin-bottom:10px;cursor:pointer}.ocard .row{gap:6px}
 #print{display:none}
 @media print{
  body{background:#fff}
@@ -139,6 +142,6 @@ body.mob .top img{height:34px}
 <div id="print"></div>
 <div class="toast" id="toast"></div>
 <script src="../rihlat/config.js?v=18"></script>
-<script type="module" src="app.js?v=11"></script>
+<script type="module" src="app.js?v=12"></script>
 </body>
 </html>
