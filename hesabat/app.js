@@ -196,7 +196,7 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["home", "الرئيسية"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
 }
@@ -208,13 +208,15 @@ function refresh() {
   route(true);
 }
 function route() {
-  const h = location.hash.replace(/^#\/?/, "") || (S.role === "full" ? "home" : "mine");
+  const h = location.hash.replace(/^#\/?/, "") || (S.role === "full" ? (innerWidth < 700 ? "m" : "home") : "mine");
+  document.body.classList.toggle("mob", h === "m");
   $$("#nav a").forEach(a => a.classList.toggle("on", h === a.dataset.h || h.startsWith(a.dataset.h + "/") && a.dataset.h !== "op/new"));
   const [p, id, sub] = h.split("/");
   if (S.role !== "full") return viewMine();
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) { $("#view").innerHTML = `<p class="mut">جاري تحميل البيانات…</p>`; return; }
   const y = scrollY;
-  if (p === "home") viewHome();
+  if (p === "m") viewMobile();
+  else if (p === "home") viewHome();
   else if (p === "ops") viewOps();
   else if (p === "op" && id === "new") viewOpForm(null);
   else if (p === "op" && sub === "edit") viewOpForm(S.ops.find(o => o.id === id));
@@ -286,9 +288,9 @@ const pid = i => i?.dataset.id || "";
 
 /* ---------- exchange rate (always جنيه لكل ريال) ---------- */
 function fxCalc(g, src) {
-  const q = n => g.querySelector(`[name=${n}]`);
+  const q = n => g.querySelector(`[name=${n}]`); if (!g.isConnected || !q("toCur")) return;
   const cur = q("cur").value, to = q("toCur").value, a = num(q("amount").value), rateI = q("xRate"), toI = q("toAmount");
-  const on = to && to !== cur; rateI.disabled = toI.disabled = !on; rateI.closest("div").style.opacity = toI.closest("div").style.opacity = on ? 1 : .45;
+  const on = to && to !== cur; rateI.disabled = toI.disabled = !on; [rateI, toI].forEach(x => (x.closest("div") || x).style.opacity = on ? 1 : .45);
   if (!on) return;
   const r = num(rateI.value), t = num(toI.value);
   if (src === "toAmount") { if (a && t) rateI.value = +(cur === "SAR" ? t / a : a / t).toFixed(4); }
@@ -1130,6 +1132,108 @@ async function viewMine() {
    <div class="stat"><span>عمولة متوقعة (عمليات لسه مفتوحة)</span><b style="color:#a35d00">${N(s(pend))} ج</b></div></div><br>
    <div class="card"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العمولة ج</th><th>الحالة</th></tr>
    ${list.map(c => `<tr><td class="n">${esc(c.opNo)}</td><td class="n">${esc(c.date)}</td><td>${TYPES[c.type] || ""}</td><td>${N(c.amountEGP)}</td><td><span class="tag ${c.status === "closed" ? "closed" : "open"}">${c.status === "closed" ? "مستحقة" : "مفتوحة"}</span></td></tr>`).join("") || `<tr><td colspan=5 class="mut">لا توجد عمولات بعد</td></tr>`}</table></div>`;
+}
+
+/* ---------- mobile quick entry (#/m) ---------- */
+let mTab = "ticket";
+function viewMobile() {
+  document.body.classList.add("mob");
+  const mine = [...S.ops.filter(o => o.createdBy === S.email && o.date === today()).map(o => ({ t: "op", d: o, k: o.createdAt || 0 })),
+    ...S.transfers.filter(t => t.by === S.email && t.date === today()).map(t => ({ t: "tr", d: t, k: t.createdAt || 0 }))].sort((a, b) => b.k - a.k);
+  const cur = n => `<select name="${n}"><option value="EGP">جنيه</option><option value="SAR">ريال</option></select>`;
+  $("#view").innerHTML = `<div id="dls">${datalists()}</div>
+  <div class="mtabs"><button data-t="ticket" class="${mTab === "ticket" ? "on" : ""}">✈️ تذكرة</button><button data-t="transfer" class="${mTab === "transfer" ? "on" : ""}">💸 تحويل</button><button data-t="ai" class="ai">✨ بالكلام</button></div>
+  ${mTab === "ticket" ? `<form id="mf" class="mform" autocomplete="off">
+   <label>العميل (اسم أو موبايل)</label>${pickerHTML("customer", "", "customer,company,supplier", "اكتب اسم العميل…")}
+   <div class="m2"><div><label>موبايل</label><input name="mobile" inputmode="tel"></div><div><label>اسم المسافر</label><input name="pax"></div></div>
+   <div class="m2"><div><label>PNR</label><input name="pnr" style="text-transform:uppercase"></div><div><label>خط السير</label><input name="route" placeholder="القاهرة - جدة"></div></div>
+   <div class="m2"><div><label>شركة الطيران</label><input name="airline"></div><div><label>تاريخ السفر</label><input name="travelDate" type="date"></div></div>
+   <h3>البيع</h3><div class="m2"><div><label>سعر البيع</label><input name="sale" inputmode="decimal"></div><div><label>العملة</label>${cur("saleCur")}</div></div>
+   <h3>التكلفة</h3><label>اشتريناها من</label>${pickerHTML("supplier", "", "supplier,expense,company,customer", "المورد / شركة الطيران / الموقع…")}
+   <div class="m2"><div><label>التكلفة</label><input name="cost" inputmode="decimal"></div><div><label>العملة</label>${cur("costCur")}</div></div>
+   <div class="m2" id="rates" style="display:none"><div><label>سعر الريال للبيع</label><input name="saleRate" inputmode="decimal"></div><div><label>سعر الريال للشراء</label><input name="buyRate" inputmode="decimal"></div></div>
+   <h3>الدفع <small class="mut">(اختياري)</small></h3><div class="m2"><div><label>العميل دفع</label><input name="paid" inputmode="decimal"></div><div><label>العملة</label>${cur("paidCur")}</div></div>
+   <label>الفلوس دخلت فين</label>${pickerHTML("payTo", "", "", "الخزنة / انستا / البنك…")}
+   <label>صورة (التذكرة / الإيصال)</label><input type="file" name="img" accept="image/*" capture="environment">
+   <label class="chk"><input type="checkbox" name="closed"> العملية خلصت (اقفلها ونزل الربح)</label>
+   <div class="msum" id="ms"></div>
+   <button type="button" class="btn big" id="msv">حفظ التذكرة</button></form>`
+  : `<form id="mf" class="mform" autocomplete="off" data-fx>
+   <label>من حساب</label>${pickerHTML("from", "", "", "من مين / من أي خزنة…")}
+   <label>إلى حساب</label>${pickerHTML("to", "", "", "لمين / لأي خزنة…")}
+   <div class="m2"><div><label>المبلغ</label><input name="amount" inputmode="decimal"></div><div><label>العملة</label>${cur("cur")}</div></div>
+   <div class="m2"><div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option><option value="EGP">جنيه</option><option value="SAR">ريال</option></select></div><div><label>سعر الريال</label><input name="xRate" inputmode="decimal"></div></div>
+   <div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal"></div>
+   <label>بيان</label><input name="note">
+   <label>صورة الإيصال</label><input type="file" name="img" accept="image/*" capture="environment">
+   <button type="button" class="btn big" id="msv">حفظ التحويل</button></form>`}
+  <div class="card"><h2>اللي دخلته النهارده (${mine.length})</h2>${mine.length ? mine.map(x => x.t === "op"
+    ? `<div class="mrow"><b>✈️ ${esc(x.d.no)}</b> ${esc(accName(x.d.customer))} ${esc(x.d.details?.pnr || "")}<span>${fmt(x.d.calc?.saleE)} ج · ربح ${fmt(x.d.calc?.net)}</span></div>`
+    : `<div class="mrow"><b>💸 ${esc(x.d.no)}</b> ${esc(accName(x.d.from))} ← ${esc(accName(x.d.to))}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`).join("") : `<p class="mut">لسه مفيش</p>`}
+   <p style="margin-top:10px"><a href="#/home">فتح النظام الكامل ←</a></p></div>`;
+  $(".mtabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.t === "ai") return aiModal(); mTab = b.dataset.t; viewMobile(); };
+  const f = $("#mf"), q = n => f.querySelector(`[name=${n}]`);
+  bindPickers(f);
+  f.addEventListener("input", () => { S.dirty = true; });
+  if (mTab === "transfer") {
+    fxWire(f);
+    $("#msv").onclick = async () => {
+      try { await createPending(f); } catch (e) { return toast(e.message); }
+      const d = { from: pid(q("from")), to: pid(q("to")), amount: num(q("amount").value), cur: q("cur").value, toCur: q("toCur").value, toAmount: num(q("toAmount").value), xRate: num(q("xRate").value), date: today(), note: q("note").value.trim() };
+      if (!d.toCur || d.toCur === d.cur) { d.toCur = ""; d.toAmount = 0; d.xRate = 0; }
+      if (!d.from || !d.to || d.from === d.to) return toast("اكتب حسابين مختلفين");
+      if (!d.amount) return toast("اكتب المبلغ");
+      if (d.toCur && !d.toAmount) return toast("اكتب سعر الريال أو المبلغ الواصل");
+      $("#msv").disabled = true; $("#msv").textContent = "جاري الحفظ…";
+      try {
+        const id = api.newId("transfers"), W = []; d.no = await api.nextNo("tr"); d.files = [];
+        const file = q("img").files[0];
+        if (file) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: file.name }); }
+        d.createdAt = Date.now(); d.by = S.email; W.unshift({ col: "transfers", id, data: d });
+        await api.commit(W); S.dirty = false; toast("✅ اتحفظ التحويل " + d.no); S.transfers = S.transfers.filter(x => x.id !== id).concat([{ id, ...d }]); viewMobile(); scrollTo(0, 0);
+      } catch (e) { toast("لم يتم الحفظ: " + e.message); $("#msv").disabled = false; $("#msv").textContent = "حفظ التحويل"; }
+    };
+    return;
+  }
+  // ticket
+  const build = () => {
+    const sale = num(q("sale").value), cost = num(q("cost").value), paid = num(q("paid").value);
+    const o = { type: "ticket", date: today(), customer: pid(q("customer")), details: {}, saleRate: num(q("saleRate").value), buyRate: num(q("buyRate").value),
+      sales: sale ? [{ acc: pid(q("customer")), cur: q("saleCur").value, amount: sale, note: "" }] : [],
+      costs: cost ? [{ acc: pid(q("supplier")), cur: q("costCur").value, amount: cost, note: "" }] : [], comms: [],
+      pays: paid ? [{ from: pid(q("customer")), to: pid(q("payTo")), cur: q("paidCur").value, amount: paid, toCur: "", toAmount: 0 }] : [], note: "" };
+    ["pax", "mobile", "pnr", "route", "airline", "travelDate"].forEach(k => { const v = q(k).value.trim(); if (v) o.details[k] = k === "pnr" ? v.toUpperCase() : v; });
+    return o;
+  };
+  const draw = () => {
+    if (!f.isConnected) return;
+    const sar = q("saleCur").value === "SAR" || q("costCur").value === "SAR";
+    f.querySelector("#rates").style.display = sar ? "" : "none";
+    if (sar && !q("saleRate").value && sarRate()) { q("saleRate").value = sarRate(); q("buyRate").value = sarRate(); }
+    const c = calcOp(build());
+    f.querySelector("#ms").innerHTML = `<div><span>البيع</span><b>${fmt(c.saleE)} ج</b></div><div><span>التكلفة</span><b>${fmt(c.costE)} ج</b></div><div><span>الربح</span><b class="${c.profit < 0 ? "neg" : "pos"}">${fmt(c.profit)} ج</b></div>`;
+  };
+  f.addEventListener("input", draw); f.addEventListener("change", draw); draw();
+  q("customer").addEventListener("change", () => setTimeout(() => { const a = acc(pid(q("customer"))); if (a) { if (!q("mobile").value && a.phone) q("mobile").value = a.phone; } if (!q("pax").value) q("pax").value = a ? a.name : q("customer").value.trim(); }, 0));
+  $("#msv").onclick = async () => {
+    if (!q("customer").value.trim()) return toast("اكتب اسم العميل");
+    if (!num(q("sale").value)) return toast("اكتب سعر البيع");
+    if (num(q("cost").value) && !q("supplier").value.trim()) return toast("اكتب اشتريناها من مين");
+    if (num(q("paid").value) && !q("payTo").value.trim()) return toast("اكتب الفلوس دخلت فين");
+    try { await createPending(f, i => i.name === "customer" ? q("mobile").value.trim() : ""); } catch (e) { return toast(e.message); }
+    const o = build(), c = calcOp(o); if (c.warn.length) return toast(c.warn[0]);
+    $("#msv").disabled = true; $("#msv").textContent = "جاري الحفظ…";
+    try {
+      const id = api.newId("ops"), W = []; o.no = await api.nextNo("op");
+      const closed = q("closed").checked; o.status = closed ? "closed" : "open"; o.closedDate = closed ? today() : "";
+      o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: c.commT, net: c.net, sale: c.sale, cost: c.cost, comms: c.comms };
+      o.files = []; const file = q("img").files[0];
+      if (file) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, opId: id, ts: Date.now() } }); o.files.push({ id: fid, name: file.name }); }
+      o.commIds = []; o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email; o.via = "mobile";
+      W.unshift({ col: "ops", id, data: o }); await api.commit(W);
+      S.dirty = false; S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...o }]); toast(`✅ اتحفظت التذكرة ${o.no}`); viewMobile(); scrollTo(0, 0);
+    } catch (e) { toast("لم يتم الحفظ: " + e.message); $("#msv").disabled = false; $("#msv").textContent = "حفظ التذكرة"; }
+  };
 }
 
 boot();
