@@ -843,9 +843,38 @@ function waLink(phone, text) {
   if (p.startsWith("00")) p = p.slice(2); else if (p.startsWith("01") && p.length === 11) p = "2" + p; else if (p.startsWith("05") && p.length === 10) p = "966" + p.slice(1);
   return `https://wa.me/${p}?text=${encodeURIComponent(text)}`;
 }
+const DEFAULT_COLLECT_MSG = `السلام عليكم ورحمة الله وبركاته
+
+نحيط حضرتك علماً بأن المستحق على حضرتك لدى النسيم - إبتاح ترافيل هو:
+{المبلغ}
+
+نرجو التكرم بسداد المبلغ خلال اليوم لضرورة تسوية الحسابات.
+
+يمكن السداد نقداً بالمكتب أو بالتحويل، ويرجى إرسال صورة التحويل على نفس الرقم.
+
+شاكرين تعاونكم 🌹
+النسيم - إبتاح ترافيل`;
+const collectTpl = () => SET().collectMsg || DEFAULT_COLLECT_MSG;
+const fillMsg = (tpl, x) => tpl.replace(/\{المبلغ\}/g, [x.E ? fmt(x.E) + " جنيه" : "", x.Sr ? fmt(x.Sr) + " ريال" : ""].filter(Boolean).join(" و ")).replace(/\{جنيه\}/g, fmt(x.E)).replace(/\{ريال\}/g, fmt(x.Sr)).replace(/\{الاسم\}/g, x.a.name);
+function collectTplModal() {
+  modal(`<h2>✏️ رسالة المطالبة الافتراضية</h2><p class="mut" style="font-size:13px">اكتب الرسالة زي ما تحب. الكلمات دي بتتبدل لوحدها: <b>{المبلغ}</b> = المبلغ بالجنيه والريال · <b>{جنيه}</b> · <b>{ريال}</b> · <b>{الاسم}</b> = اسم العميل (لو حبيت تستخدمه)</p>
+  <textarea id="tpl" rows="14">${esc(collectTpl())}</textarea><br><br>
+  <div class="row"><button class="btn" id="ts">حفظ</button><button class="btn g" id="tr">رجّع الرسالة الأصلية</button><button class="btn g" id="tc">إلغاء</button></div>`, (m, close) => {
+    $("#tc", m).onclick = close; $("#tr", m).onclick = () => { $("#tpl", m).value = DEFAULT_COLLECT_MSG; };
+    $("#ts", m).onclick = () => saveSettings({ collectMsg: $("#tpl", m).value.trim() }).then(() => { toast("اتحفظت الرسالة"); close(); }).catch(e => toast(e.message));
+  });
+}
+function sendMsgModal(x, phone) {
+  modal(`<h2>رسالة واتساب</h2><p class="mut" style="font-size:13px">${esc(x.a.name)} — <span class="n">${esc(phone)}</span> · تقدر تعدل الرسالة قبل الإرسال</p>
+  <textarea id="mt" rows="13">${esc(fillMsg(collectTpl(), x))}</textarea><br><br>
+  <div class="row"><button class="btn" id="mo" style="background:#25d366">فتح واتساب بالرسالة</button><button class="btn g" id="mc">إلغاء</button></div>`, (m, close) => {
+    $("#mc", m).onclick = close;
+    $("#mo", m).onclick = () => { const w = waLink(phone, $("#mt", m).value); if (w) window.open(w, "_blank", "noopener"); close(); };
+  });
+}
 function viewCollect() {
   const B = balances(), L = lastMoves(), rate = sarRate();
-  $("#view").innerHTML = `<h1>التحصيل — اللي عليهم فلوس</h1>
+  $("#view").innerHTML = `<div class="row"><h1>التحصيل — اللي عليهم فلوس</h1><span class="sp"></span><button class="btn g" id="etpl">✏️ تعديل رسالة المطالبة</button></div>
   <div class="card row"><input id="q" style="flex:1;min-width:200px" placeholder="بحث بالاسم أو الموبايل…" value="${esc(colF.q)}">
   <div><label>بدون حركة من</label><select id="d" style="width:auto"><option value="0">أي مدة</option><option value="7">أكتر من 7 أيام</option><option value="15">أكتر من 15 يوم</option><option value="30">أكتر من 30 يوم</option><option value="90">أكتر من 3 شهور</option></select></div></div><div id="res"></div>`;
   $("#d").value = colF.d;
@@ -858,11 +887,11 @@ function viewCollect() {
     const tE = list.reduce((s, x) => s + x.E, 0), tS = list.reduce((s, x) => s + x.Sr, 0);
     $("#res").innerHTML = `<div class="grid g4"><div class="stat"><span>عدد الحسابات</span><b>${list.length}</b></div><div class="stat"><span>إجمالي المطلوب تحصيله</span><b class="neg">${N(tE)} ج${tS ? `<br><small>${N(tS)} ر</small>` : ""}</b></div></div><br>
     ${list.length ? `<div class="tw"><table><tr><th>الاسم</th><th>الموبايل</th><th>عليه جنيه</th><th>عليه ريال</th><th>آخر حركة</th><th>من كام يوم</th><th></th></tr>
-    ${list.map(x => { const msg = `أهلاً ${x.a.name.split(/[\s+\d]/)[0] || ""}، تذكير من النسيم - إبتاح ترافيل: المتبقي على حضرتك ${x.E ? fmt(x.E) + " جنيه" : ""}${x.E && x.Sr ? " و " : ""}${x.Sr ? fmt(x.Sr) + " ريال" : ""}. شكراً لحضرتك.`; const w = waLink(x.a.phone || (x.a.name.match(/(\+?\d[\d\s]{8,})/) || [])[1], msg);
-      return `<tr class="cl" data-a="${x.a.id}"><td><b>${esc(x.a.name)}</b></td><td class="n">${esc(x.a.phone || "")}</td><td>${N(x.E, "neg")}</td><td>${x.Sr ? N(x.Sr, "neg") : ""}</td><td class="n">${esc(x.last || "")}</td><td><span class="tag ${x.d > 30 ? "late" : x.d > 15 ? "open" : "closed"}">${x.d === 9999 ? "—" : x.d + " يوم"}</span></td><td>${w ? `<a class="btn sm" style="background:#25d366" href="${w}" target="_blank" rel="noopener">واتساب</a>` : `<span class="mut" style="font-size:12px">مفيش رقم</span>`}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">مفيش حد عليه فلوس بالفلتر ده</p>`}`;
-    bindRows($("#res")); $$("#res a.btn").forEach(a => a.onclick = e => e.stopPropagation());
+    ${list.map((x, i) => { const ph = x.a.phone || (x.a.name.match(/(\+?\d[\d\s]{8,})/) || [])[1] || ""; const w = waLink(ph, "x"); x.ph = ph;
+      return `<tr class="cl" data-a="${x.a.id}"><td><b>${esc(x.a.name)}</b></td><td class="n">${esc(x.a.phone || "")}</td><td>${N(x.E, "neg")}</td><td>${x.Sr ? N(x.Sr, "neg") : ""}</td><td class="n">${esc(x.last || "")}</td><td><span class="tag ${x.d > 30 ? "late" : x.d > 15 ? "open" : "closed"}">${x.d === 9999 ? "—" : x.d + " يوم"}</span></td><td>${w ? `<button class="btn sm" style="background:#25d366" data-wa="${i}">واتساب</button>` : `<span class="mut" style="font-size:12px">مفيش رقم</span>`}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">مفيش حد عليه فلوس بالفلتر ده</p>`}`;
+    bindRows($("#res")); $$("#res [data-wa]").forEach(b => b.onclick = e => { e.stopPropagation(); const x = list[+b.dataset.wa]; sendMsgModal(x, x.ph); });
   };
-  $("#q").oninput = run; $("#d").onchange = run; run();
+  $("#q").oninput = run; $("#d").onchange = run; $("#etpl").onclick = collectTplModal; run();
 }
 
 /* ---------- daily cash closing (تقفيل الخزنة) ---------- */
