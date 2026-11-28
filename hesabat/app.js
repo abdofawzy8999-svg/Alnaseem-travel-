@@ -773,18 +773,28 @@ function printStatement(a, rows, bal) {
 }
 
 /* ---------- accounts ---------- */
-let accF = { k: "", q: "" };
+let accF = { k: "", q: "", s: "new" };
+const ACC_SORTS = { new: "الأحدث حركة", egp: "أكبر مبلغ بالجنيه", sar: "أكبر مبلغ بالريال", owe: "عليه الأكبر", owed: "له الأكبر", name: "الاسم (أ ← ي)" };
 function viewAccounts() {
   const B = balances(), L = lastMoves(), sel = new Set();
   $("#view").innerHTML = `<div class="row"><h1>الحسابات</h1><span class="sp"></span><button class="btn o" id="na">+ حساب جديد</button></div>
   <div class="tabs" id="tb">${[["", "الكل"], ...Object.entries(KINDS)].map(([k, t]) => `<button data-k="${k}" class="${accF.k === k ? "on" : ""}">${t} <small>${k ? S.accounts.filter(a => a.kind === k).length : S.accounts.length}</small></button>`).join("")}</div>
   <div class="card row"><input id="q" style="flex:1;min-width:200px" placeholder="ابحث بالاسم أو رقم الموبايل…" value="${esc(accF.q)}">
+   <label style="margin:0">ترتيب</label><select id="srt" style="width:auto">${Object.entries(ACC_SORTS).map(([k, t]) => `<option value="${k}" ${accF.s === k ? "selected" : ""}>${t}</option>`).join("")}</select>
    <span id="bulk" class="row" style="display:none"><b id="bn"></b><select id="bk" style="width:auto">${Object.entries(KINDS).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select><button class="btn sm" id="ba">غيّر النوع للمحدد</button><button class="btn sm g" id="bc">إلغاء التحديد</button></span></div>
   <div id="res"></div>`;
   const upd = () => { $("#bulk").style.display = sel.size ? "" : "none"; $("#bn").textContent = `${sel.size} محدد`; };
   const run = () => {
     accF.q = $("#q").value.trim(); const q = accF.q.toLowerCase();
-    const list = S.accounts.filter(a => (!accF.k || a.kind === accF.k) && (!q || (a.name + " " + (a.phone || "")).toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    const bE = a => B[a.id]?.EGP || 0, bS = a => B[a.id]?.SAR || 0, rate = sarRate() || 13;
+    const cmp = { new: (a, b) => (L[b.id] || "").localeCompare(L[a.id] || "") || (b.createdAt || 0) - (a.createdAt || 0), egp: (a, b) => Math.abs(bE(b)) - Math.abs(bE(a)), sar: (a, b) => Math.abs(bS(b)) - Math.abs(bS(a)),
+      owe: (a, b) => (bE(b) + bS(b) * rate) - (bE(a) + bS(a) * rate), owed: (a, b) => (bE(a) + bS(a) * rate) - (bE(b) + bS(b) * rate), name: (a, b) => a.name.localeCompare(b.name, "ar") }[accF.s] || ((a, b) => a.name.localeCompare(b.name, "ar"));
+    let list = S.accounts.filter(a => (!accF.k || a.kind === accF.k) && (!q || (a.name + " " + (a.phone || "")).toLowerCase().includes(q)));
+    if (accF.s === "sar") list = list.filter(a => Math.abs(bS(a)) > 0.009);
+    if (accF.s === "egp") list = list.filter(a => Math.abs(bE(a)) > 0.009);
+    if (accF.s === "owe") list = list.filter(a => bE(a) > 0.009 || bS(a) > 0.009);
+    if (accF.s === "owed") list = list.filter(a => bE(a) < -0.009 || bS(a) < -0.009);
+    list = list.sort((a, b) => cmp(a, b) || a.name.localeCompare(b.name, "ar"));
     const tE = list.reduce((s, a) => s + (B[a.id]?.EGP || 0), 0), tS = list.reduce((s, a) => s + (B[a.id]?.SAR || 0), 0);
     $("#res").innerHTML = list.length ? `<p class="mut">${list.length} حساب · صافي الرصيد ${fmt(tE)} ج${tS ? " و " + fmt(tS) + " ر" : ""}</p><div class="tw"><table><tr><th style="width:30px"><input type="checkbox" id="all" style="width:auto"></th><th>الاسم</th><th>الموبايل</th><th>النوع</th><th>رصيد جنيه</th><th>رصيد ريال</th><th>آخر حركة</th></tr>
     ${list.map(a => { const b = B[a.id] || {}; return `<tr class="cl" data-a="${a.id}"><td><input type="checkbox" class="ck" data-id="${a.id}" style="width:auto" ${sel.has(a.id) ? "checked" : ""}></td><td><b>${esc(a.name)}</b></td><td class="n">${esc(a.phone || "")}</td><td>${KINDS[a.kind]}</td><td>${balTxt(b.EGP || 0, a.kind)}</td><td>${balTxt(b.SAR || 0, a.kind)}</td><td class="n mut">${esc(L[a.id] || "")}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا توجد نتائج</p>`;
@@ -799,7 +809,7 @@ function viewAccounts() {
   };
   $("#bc").onclick = () => { sel.clear(); upd(); run(); };
   $("#tb").onclick = e => { const b = e.target.closest("button"); if (!b) return; accF.k = b.dataset.k; $$("#tb button").forEach(x => x.classList.toggle("on", x === b)); run(); };
-  $("#q").oninput = run; $("#na").onclick = () => accountModal({ kind: accF.k || "customer" }); run();
+  $("#q").oninput = run; $("#srt").onchange = e => { accF.s = e.target.value; run(); }; $("#na").onclick = () => accountModal({ kind: accF.k || "customer" }); run();
 }
 
 /* ---------- collections (التحصيل) ---------- */
