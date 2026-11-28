@@ -55,6 +55,7 @@ async function firebaseApi() {
     watch: (col, cb) => F.onSnapshot(F.collection(db, col), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => toast("خطأ صلاحيات: " + col)),
     newId: col => F.doc(F.collection(db, col)).id,
     list: async col => (await F.getDocs(F.collection(db, col))).docs.map(d => ({ id: d.id, ...d.data() })),
+    query: async (col, field, val, op = "==") => (await F.getDocs(F.query(F.collection(db, col), F.where(field, op, val)))).docs.map(d => ({ id: d.id, ...d.data() })),
     get: async (col, id) => { const s = await F.getDoc(F.doc(db, col, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
     commit: async list => {
       for (let i = 0; i < list.length; i += 400) {
@@ -88,7 +89,7 @@ async function firebaseApi() {
   };
 }
 function demoApi() {
-  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {}, closings: {}, snapshots: {} }, L = {};
+  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {}, closings: {}, snapshots: {}, staff: {} }, L = {};
   const fire = col => (L[col] || []).forEach(cb => cb(Object.entries(mem[col]).map(([id, d]) => ({ id, ...d }))));
   let seq = 0, cnt = { op: 0, tr: 0 };
   const seed = [["c1", "الخزينة - كاش", "cash"], ["b1", "إنستاباي / بنك", "bank"], ["s1", "مصر للطيران", "supplier"], ["s2", "وكيل التأشيرات - الرياض", "supplier"], ["p1", "أحمد (موظف)", "partner"], ["u1", "عهدة أحمد", "custody"], ["k1", "محمد علي", "customer", "01001234567"], ["k2", "شركة الأمل للمقاولات", "company", "0225551234"]];
@@ -98,6 +99,7 @@ function demoApi() {
     login: async () => { }, logout: async () => location.reload(),
     watch: (col, cb) => { (L[col] = L[col] || []).push(cb); setTimeout(() => fire(col), 10); },
     list: async col => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })),
+    query: async (col, field, val, op = "==") => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })).filter(d => op === "array-contains" ? (d[field] || []).includes(val) : d[field] === val),
     newId: () => "d" + (++seq) + Math.random().toString(36).slice(2, 6),
     get: async (col, id) => mem[col][id] ? { id, ...mem[col][id] } : null,
     commit: async list => { const cs = new Set(); list.forEach(o => { o.del ? delete mem[o.col][o.id] : mem[o.col][o.id] = o.merge ? { ...mem[o.col][o.id], ...clean(o.data) } : clean(o.data); cs.add(o.col); }); cs.forEach(fire); },
@@ -169,7 +171,7 @@ async function boot() {
     if (!u) return showLogin();
     if (DEMO || S.email === OWNER) S.role = "full";
     else {
-      try { const d = await api.get("accUsers", S.email); S.role = d?.role || null; S.myAcc = d?.accountId || null; }
+      try { const d = await api.get("accUsers", S.email); S.role = d?.role || null; S.myAcc = d?.accountId || null; S.staffId = d?.staffId || null; }
       catch (e) { S.role = null; }
     }
     if (!S.role) return showLogin(`الحساب ${esc(S.email)} ليس له صلاحية على نظام الحسابات. اطلب من الإدارة إضافتك.`);
@@ -178,6 +180,7 @@ async function boot() {
       ["accounts", "ops", "transfers"].forEach(c => api.watch(c, d => { S[c] = d; S.ready[c] = 1; refresh(); }));
       api.watch("accMeta", d => { S.meta = Object.fromEntries(d.map(x => [x.id, x])); });
       api.watch("closings", d => { S.closings = d; });
+      api.watch("staff", d => { S.staff = d; if (S.loaded && /staff|home|m$/.test(location.hash) && !S.dirty) route(true); });
       if (S.email === OWNER) api.watch("accUsers", d => { S.users = d; refresh(); });
     }
     buildNav(); route();
@@ -196,8 +199,8 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
-    : [["mine", "عمولتي"]];
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
 }
 function refresh() {
@@ -208,11 +211,11 @@ function refresh() {
   route(true);
 }
 function route() {
-  const h = location.hash.replace(/^#\/?/, "") || (S.role === "full" ? (innerWidth < 700 ? "m" : "home") : "mine");
+  const h = location.hash.replace(/^#\/?/, "") || (S.role === "full" ? (innerWidth < 700 ? "m" : "home") : S.staffId ? "me" : "mine");
   document.body.classList.toggle("mob", h === "m");
   $$("#nav a").forEach(a => a.classList.toggle("on", h === a.dataset.h || h.startsWith(a.dataset.h + "/") && a.dataset.h !== "op/new"));
   const [p, id, sub] = h.split("/");
-  if (S.role !== "full") return viewMine();
+  if (S.role !== "full") return S.staffId ? viewMe() : viewMine();
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) { $("#view").innerHTML = `<p class="mut">جاري تحميل البيانات…</p>`; return; }
   const y = scrollY;
   if (p === "m") viewMobile();
@@ -226,6 +229,7 @@ function route() {
   else if (p === "transfers") viewTransfers();
   else if (p === "reports") viewReports();
   else if (p === "collect") viewCollect();
+  else if (p === "staff") viewStaff();
   else if (p === "close") viewClose();
   else if (p === "users") viewUsers();
   else viewHome();
@@ -455,8 +459,8 @@ function payStatus(o, B) {
 function opsTable(list) {
   if (!list.length) return `<p class="mut">لا توجد عمليات</p>`;
   const B = balances();
-  return `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>التفاصيل</th><th>البيع ج</th><th>صافي الربح</th><th>الدفع</th><th>الحالة</th></tr>
-  ${list.map(o => `<tr class="cl" data-o="${o.id}"><td><b class="n">${esc(o.no)}</b></td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td>
+  return `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>الموظف</th><th>التفاصيل</th><th>البيع ج</th><th>صافي الربح</th><th>الدفع</th><th>الحالة</th></tr>
+  ${list.map(o => `<tr class="cl" data-o="${o.id}"><td><b class="n">${esc(o.no)}</b></td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td><td>${esc(staffBy(o.staffId)?.name || "")}</td>
   <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net, o.calc?.net < 0 ? "neg" : "pos")}</td><td>${payStatus(o, B).html}</td>
   <td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>`;
 }
@@ -509,7 +513,9 @@ function viewOpForm(op) {
    </div></div>
    <div class="lines"><h3>سعر البيع <button type="button" class="add" data-add="sales">+</button><small class="mut">على مين — عملة — مبلغ</small></h3><div id="sales"></div></div>
    <div class="lines"><h3>التكلفة <button type="button" class="add" data-add="costs">+</button><small class="mut">من مين (مورد/طيران/وكيل) — عملة — مبلغ</small></h3><div id="costs"></div></div>
-   <div class="lines"><h3>العمولات <button type="button" class="add" data-add="comms">+</button><small class="mut">موظف/شريك/شركة — نوع العمولة — القيمة</small></h3><div id="comms"></div></div>
+   <div class="lines"><h3>الموظف المسؤول عن الحجز</h3><div class="grid g4"><div><select name="staffId">${staffOpts(op.staffId ?? (op.id ? "" : myStaff()?.id), "— من غير موظف —")}</select></div></div>
+    <h3 style="margin-top:10px">نصيب لموظف تاني <button type="button" class="add" data-add="splits">+</button><small class="mut">نسبة من ربح الحجز أو مبلغ ثابت — بيتخصم من نصيب الموظف المسؤول</small></h3><div id="splits"></div></div>
+   <div class="lines"><h3>عمولات خارجية <button type="button" class="add" data-add="comms">+</button><small class="mut">شركة/وسيط/شريك برا الموظفين — بتتخصم من ربح الشركة</small></h3><div id="comms"></div></div>
    <div class="lines"><h3>تحويلات/مدفوعات في العملية <button type="button" class="add" data-add="pays">+</button><small class="mut">مثلاً من العميل إلى الخزينة، أو من البنك إلى المورد</small></h3><div id="pays"></div></div>
    <div class="card"><label>صور الإيصالات / المرفقات</label><input type="file" id="fl" accept="image/*,application/pdf" multiple><br><br><div class="thumbs" id="th"></div>
    <br><label>ملاحظات</label><textarea name="opnote" rows="2">${esc(op.note || "")}</textarea></div>
@@ -524,12 +530,13 @@ function viewOpForm(op) {
     const X = `<button type="button" class="x" title="حذف">✕</button>`;
     if (k === "sales") return `<div class="ln s" data-k="sales"><div><label>على حساب</label>${pickerHTML("acc", l.acc || pid(Q("customer")) || (Q("customer")?.value ? "new:" + Q("customer").value : ""), "customer,company,supplier")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
     if (k === "costs") return `<div class="ln s" data-k="costs"><div><label>المورد</label>${pickerHTML("acc", l.acc, "supplier,expense,company,customer")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
+    if (k === "splits") return `<div class="ln c" data-k="splits"><div><label>الموظف</label><select name="sid">${staffOpts(l.sid)}</select></div><div><label>النوع</label><select name="mode"><option value="profit" ${l.mode !== "fixed" ? "selected" : ""}>% من ربح الحجز</option><option value="fixed" ${l.mode === "fixed" ? "selected" : ""}>مبلغ ثابت</option></select></div><div><label>القيمة</label><input name="value" inputmode="decimal" value="${l.value ?? ""}"></div><div></div><div><label>= نصيبه</label><input name="calc" disabled></div><button type="button" class="x" title="حذف">✕</button></div>`;
     if (k === "comms") return `<div class="ln c" data-k="comms"><div><label>لمين</label>${pickerHTML("acc", l.acc, "partner,company,supplier,customer")}</div><div><label>نوع العمولة</label><select name="mode">${Object.entries(MODES).map(([m, t]) => `<option value="${m}" ${(l.mode || "profit") === m ? "selected" : ""}>${t}</option>`).join("")}</select></div><div><label>القيمة (% أو مبلغ)</label><input name="value" inputmode="decimal" value="${l.value ?? ""}"></div>${cur("cur")}<div><label>= بالجنيه</label><input name="calc" disabled></div>${X}</div>`;
     return `<div class="ln p" data-k="pays" data-fx><div><label>من حساب</label>${pickerHTML("from", l.from || pid(Q("customer")) || (Q("customer")?.value ? "new:" + Q("customer").value : ""), "")}</div><div><label>إلى حساب</label>${pickerHTML("to", l.to, "")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div>
      <div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option>${["EGP", "SAR"].map(c => `<option value="${c}" ${l.toCur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div><div><label>سعر الريال</label><input name="xRate" inputmode="decimal" value="${l.xRate || ""}" placeholder="جنيه/ريال"></div><div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${l.toAmount || ""}"></div>${X}</div>`;
   };
   const addLine = (k, l) => { $("#" + k).insertAdjacentHTML("beforeend", lineHTML(k, l)); if (k === "pays") fxCalc($("#pays").lastElementChild, "init"); };
-  ["sales", "costs", "comms", "pays"].forEach(k => (op[k] || []).forEach(l => addLine(k, l)));
+  ["sales", "costs", "comms", "pays", "splits"].forEach(k => (op[k] || []).forEach(l => addLine(k, l)));
   fxWire($("#pays"));
   const drawDet = () => { const t = Q("type").value; const old = readDet(); $("#det").innerHTML = DETAILS[t].map(([k, lb, ty]) => `<div><label>${lb}</label><input name="d_${k}" type="${ty || "text"}" value="${esc(old[k] ?? op.details?.[k] ?? "")}"></div>`).join(""); };
   const readDet = () => Object.fromEntries($$("[name^=d_]", fm).map(i => [i.name.slice(2), i.value.trim()]).filter(([, v]) => v));
@@ -540,13 +547,15 @@ function viewOpForm(op) {
       const g = n => r.querySelector(`[name=${n}]`);
       if (k === "pays") return { from: pid(g("from")), to: pid(g("to")), cur: g("cur").value, amount: num(g("amount").value), toCur: g("toCur").value || "", toAmount: num(g("toAmount").value), xRate: num(g("xRate").value) };
       if (k === "comms") return { acc: pid(g("acc")), mode: g("mode").value, value: num(g("value").value), cur: g("cur").value };
+      if (k === "splits") return { sid: g("sid").value, mode: g("mode").value, value: num(g("value").value) };
       return { acc: pid(g("acc")), cur: g("cur").value, amount: num(g("amount").value), note: g("note").value.trim() };
     });
-    return { ...op, type: Q("type").value, date: Q("date").value || today(), customer: pid(Q("customer")), details: readDet(), saleRate: num(Q("saleRate").value), buyRate: num(Q("buyRate").value), note: Q("opnote").value.trim(), sales: rows("sales"), costs: rows("costs"), comms: rows("comms"), pays: rows("pays") };
+    return { ...op, staffId: Q("staffId").value, splits: rows("splits").filter(x => x.sid && x.value), type: Q("type").value, date: Q("date").value || today(), customer: pid(Q("customer")), details: readDet(), saleRate: num(Q("saleRate").value), buyRate: num(Q("buyRate").value), note: Q("opnote").value.trim(), sales: rows("sales"), costs: rows("costs"), comms: rows("comms"), pays: rows("pays") };
   };
   const drawSum = () => {
     const o = read(), c = calcOp(o);
     $$("#comms .ln").forEach((r, i) => r.querySelector("[name=calc]").value = fmt(c.comms[i]?.amountEGP || 0));
+    $$("#splits .ln").forEach(r => { const v = num(r.querySelector("[name=value]").value); r.querySelector("[name=calc]").value = fmt(r.querySelector("[name=mode]").value === "fixed" ? v : c.net * v / 100); });
     $$("#comms .ln").forEach(r => r.querySelector("[name=cur]").parentElement.style.visibility = r.querySelector("[name=mode]").value === "fixed" ? "" : "hidden");
     const paid = { EGP: 0, SAR: 0 }; o.pays.forEach(p => { if (p.from && p.from === o.customer) paid[p.cur] += p.amount; });
     $("#sum").innerHTML = `<h2>ملخص العملية</h2>
@@ -556,6 +565,7 @@ function viewOpForm(op) {
      <div class="big"><span>الربح</span>${N(c.profit, c.profit < 0 ? "neg" : "pos")}</div>
      <div><span>العمولات</span>${N(c.commT)}</div>
      <div class="big"><span>صافي الربح</span>${N(c.net, c.net < 0 ? "neg" : "pos")}</div>
+     ${staffShares(o, c.net).map(sh => `<div><span>نصيب ${esc(staffBy(sh.sid)?.name || "")}</span>${N(sh.amount)}</div>`).join("")}
      ${o.customer ? `<div><span>حالة الدفع</span>${payStatus(o).html}</div>` : ""}
      ${o.customer ? `<div><span>العميل دفع في العملية</span><span>${fmt(paid.EGP)} ج${paid.SAR ? " / " + fmt(paid.SAR) + " ر" : ""}</span></div>` : ""}
      ${c.warn.map(w => `<div class="warn">${w}</div>`).join("")}
@@ -607,11 +617,14 @@ function viewOpForm(op) {
       o.status = closed ? "closed" : "open";
       o.closedDate = closed ? (op.status === "closed" && op.closedDate ? op.closedDate : today()) : "";
       o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: c.commT, net: c.net, sale: c.sale, cost: c.cost, comms: c.comms };
+      stampStaff(o);
       const W = [];
       const files = (op.files || []).filter(f => !removed.includes(f.id));
       removed.forEach(fid => W.push({ col: "accFiles", id: fid, del: true }));
       for (const f of newFiles) { const fid = api.newId("accFiles"); files.push({ id: fid, name: f.name }); W.push({ col: "accFiles", id: fid, data: { data: f.data, name: f.name, opId: id, ts: Date.now() } }); }
       o.files = files;
+      W.forEach(w => { if (w.col === "accFiles" && !w.del) w.data.staffEmails = o.staffEmails; });
+      files.forEach(f => { if (!W.some(w => w.id === f.id)) W.push({ col: "accFiles", id: f.id, data: { staffEmails: o.staffEmails }, merge: true }); });
       (op.commIds || []).forEach(cid => W.push({ col: "comms", id: cid, del: true }));
       o.commIds = c.comms.map((cm, i) => `${id}_${i}`);
       c.comms.forEach((cm, i) => W.push({ col: "comms", id: `${id}_${i}`, data: commMirror(o, cm, id) }));
@@ -659,7 +672,8 @@ function viewOp(id) {
    <div><span>سعر بيع الريال</span>${o.saleRate || "—"}</div><div><span>سعر شراء الريال</span>${o.buyRate || "—"}</div></div>${o.note ? `<p class="mut">ملاحظات: ${esc(o.note)}</p>` : ""}</div>
    <div class="card"><h2>البيع</h2>${lines(o.sales, "على حساب")}</div>
    <div class="card"><h2>التكلفة</h2>${lines(o.costs, "المورد")}</div>
-   <div class="card"><h2>العمولات</h2>${c.comms.length ? `<table><tr><th>لمين</th><th>النوع</th><th>القيمة</th><th>بالجنيه</th></tr>${c.comms.map(cm => `<tr><td>${esc(accName(cm.acc))}</td><td>${MODES[cm.mode]}</td><td>${cm.value}${cm.mode === "fixed" ? " " + CUR[cm.cur] : "%"}</td><td>${N(cm.amountEGP)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
+   <div class="card"><h2>الموظفين</h2>${(o.shares || []).length ? `<table><tr><th>الموظف</th><th></th><th>نصيبه من الربح</th></tr>${o.shares.map(sh => `<tr><td>${esc(staffBy(sh.sid)?.name || "")}</td><td class="mut">${sh.main ? "المسؤول عن الحجز" : sh.mode === "fixed" ? "مبلغ ثابت" : sh.value + "% من الربح"}</td><td>${N(sh.amount)}</td></tr>`).join("")}</table>` : `<p class="mut">من غير موظف</p>`}</div>
+   <div class="card"><h2>العمولات الخارجية</h2>${c.comms.length ? `<table><tr><th>لمين</th><th>النوع</th><th>القيمة</th><th>بالجنيه</th></tr>${c.comms.map(cm => `<tr><td>${esc(accName(cm.acc))}</td><td>${MODES[cm.mode]}</td><td>${cm.value}${cm.mode === "fixed" ? " " + CUR[cm.cur] : "%"}</td><td>${N(cm.amountEGP)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
    <div class="card"><h2>تحويلات العملية</h2>${o.pays?.length ? `<table><tr><th>من</th><th>إلى</th><th>المبلغ</th></tr>${o.pays.map(p => `<tr><td>${esc(accName(p.from))}</td><td>${esc(accName(p.to))}</td><td>${N(p.amount)} ${CUR[p.cur]}${fxTxt(p)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
    <div class="card"><h2>المرفقات</h2><div class="thumbs" id="fs">${(o.files || []).map(f => `<div class="t" data-f="${f.id}">⏳ ${esc(f.name)}</div>`).join("") || `<p class="mut">لا يوجد</p>`}</div></div>
   </div><div><div class="card sum"><h2>الحساب</h2>
@@ -972,6 +986,7 @@ function aiPrompt(text) {
   return `You are the data-entry assistant of an Egyptian travel agency accounting system (النسيم - إبتاح ترافيل). Today is ${today()}.
 Read the user's Arabic (Egyptian) message and/or the attached image (ticket, visa, hotel voucher, bank/InstaPay receipt) and return ONLY JSON.
 Currencies: "EGP" (جنيه/ج/مصري) or "SAR" (ريال/ر/سعودي). Numbers in western digits.
+Staff members: ${(S.staff || []).map(x => x.name).join("، ") || "(none)"}. "employee" = the staff member the booking is for ("باسم احمد"، "حجز ابتسام"); "splits" = another staff member who gets "X%" of the profit or a fixed amount from it.
 Existing accounts (name|phone|kind). When a person/company/treasury in the message matches one of these, use EXACTLY that name; otherwise write the new name as said:
 ${list || "(none yet)"}
 Kinds: cash=treasury, bank=bank/wallet, custody=money held by an employee, customer, company=corporate customer, supplier, partner=commission earner, expense.
@@ -983,7 +998,7 @@ Return one of:
  "costs":[{"account":"<supplier we buy from>","cur":"EGP|SAR","amount":0,"note":""}],
  "comms":[{"account":"<who gets commission>","mode":"profit|sale|fixed","value":0,"cur":"EGP|SAR"}],
  "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0,"toCur":"","toAmount":0,"xRate":0}],
- "closed":false,"note":"","unclear":"<Arabic note about anything missing or guessed, empty if none>"}
+ "closed":false,"employee":"<staff member responsible if mentioned>","splits":[{"employee":"","mode":"profit|fixed","value":0}],"note":"","unclear":"<Arabic note about anything missing or guessed, empty if none>"}
 or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"xRate":0,"note":"","unclear":""}
 Rules: "بعنا/سعر البيع" = sales; "اشترينا/التكلفة/من المورد" = costs; "دفع/حوّل/استلمنا منه" by the customer = pays from customer to the named treasury (default the first cash account in the list). Rate words: "بسعر/المعامل" for SAR: sale rate vs purchase rate; if only one rate is given use it for both. "ليه X%" = commission mode profit unless "من البيع". "closed" is true ONLY if the message says the service is finished/delivered (خلصت، اتسلمت، طلعت، اتقفلت، سافر) — being paid alone does NOT mean closed. Omit empty fields and empty arrays.
 Message:
@@ -999,7 +1014,9 @@ function applyAI(j, att = []) {
   const custName = j.customer?.name || j.details?.pax || "", custId = ref(custName, j.customer?.phone || j.details?.mobile);
   const det = {}; Object.entries(j.details || {}).forEach(([k, v]) => { if (v) det[k] = String(v); });
   if (!det.pax && custName) det.pax = custName; if (!det.mobile && j.customer?.phone) det.mobile = j.customer.phone;
+  const sf = n => { if (!n) return ""; const t = String(n).replace(/[أإآ]/g, "ا").trim(); return (S.staff || []).find(x => x.name.replace(/[أإآ]/g, "ا").includes(t) || t.includes(x.name.replace(/[أإآ]/g, "ا")))?.id || ""; };
   S.draft = {
+    staffId: sf(j.employee) || myStaff()?.id || "", splits: (j.splits || []).map(x => ({ sid: sf(x.employee), mode: x.mode === "fixed" ? "fixed" : "profit", value: num(x.value) })).filter(x => x.sid && x.value),
     type: TYPES[j.type] ? j.type : "other", date: j.date || today(), status: "open", customer: custId, details: det,
     saleRate: num(j.saleRate) || num(j.buyRate) || "", buyRate: num(j.buyRate) || num(j.saleRate) || "",
     sales: (j.sales || []).map(l => ({ acc: ref(l.account) || custId, cur: cur(l.cur), amount: num(l.amount), note: l.note || "" })),
@@ -1175,6 +1192,8 @@ function viewMobile() {
    <div class="m2"><div><label>موبايل</label><input name="mobile" inputmode="tel"></div><div><label>اسم المسافر</label><input name="pax"></div></div>
    <div class="m2"><div><label>PNR</label><input name="pnr" style="text-transform:uppercase"></div><div><label>خط السير</label><input name="route" placeholder="القاهرة - جدة"></div></div>
    <div class="m2"><div><label>شركة الطيران</label><input name="airline"></div><div><label>تاريخ السفر</label><input name="travelDate" type="date"></div></div>
+   <label>الموظف المسؤول</label><select name="staffId">${staffOpts(myStaff()?.id, "— من غير موظف —")}</select>
+   <div id="msplits"></div><button type="button" class="btn g" id="addSplit" style="width:100%;margin-top:8px">+ نصيب لموظف تاني</button>
    <h3>البيع</h3><div class="m2"><div><label>سعر البيع</label><input name="sale" inputmode="decimal"></div><div><label>العملة</label>${cur("saleCur")}</div></div>
    <h3>التكلفة</h3><label>اشتريناها من</label>${pickerHTML("supplier", "", "supplier,expense,company,customer", "المورد / شركة الطيران / الموقع…")}
    <div class="m2"><div><label>التكلفة</label><input name="cost" inputmode="decimal"></div><div><label>العملة</label>${cur("costCur")}</div></div>
@@ -1227,6 +1246,10 @@ function viewMobile() {
     <div class="pfx" style="display:none"><label>سعر الريال للدفعة دي</label><input name="pRate" inputmode="decimal"><small class="mut pinfo"></small></div>
     <button type="button" class="x px" style="width:100%;height:30px;margin-top:6px">✕ شيل الدفعة</button></div>`;
   $("#mpays").insertAdjacentHTML("beforeend", payRow());
+  const splitRow = () => `<div class="mpay msp"><div class="m2"><div><label>الموظف</label><select name="sSid">${staffOpts("")}</select></div><div><label>النوع</label><select name="sMode"><option value="profit">% من الربح</option><option value="fixed">مبلغ ثابت</option></select></div></div>
+    <div class="m2"><div><label>القيمة</label><input name="sVal" inputmode="decimal"></div><div><label>= نصيبه</label><input name="sCalc" disabled></div></div><button type="button" class="x px" style="width:100%;height:30px;margin-top:6px">✕ شيل</button></div>`;
+  $("#addSplit").onclick = () => { $("#msplits").insertAdjacentHTML("beforeend", splitRow()); draw(); };
+  $("#msplits").addEventListener("click", e => { if (e.target.classList.contains("px")) { e.target.closest(".msp").remove(); draw(); } });
   $("#addPay").onclick = () => { $("#mpays").insertAdjacentHTML("beforeend", payRow()); draw(); };
   $("#mpays").addEventListener("click", e => { if (e.target.classList.contains("px")) { e.target.closest(".mpay").remove(); draw(); } });
   // each payment is stored in the sale currency (deducted from the customer) and arrives in the currency actually paid
@@ -1239,7 +1262,7 @@ function viewMobile() {
   }).filter(Boolean);
   const build = () => {
     const sale = num(q("sale").value), cost = num(q("cost").value);
-    const o = { type: "ticket", date: today(), customer: pid(q("customer")), details: {}, saleRate: num(q("saleRate").value), buyRate: num(q("buyRate").value),
+    const o = { staffId: q("staffId").value, splits: $$("#msplits .msp").map(r => ({ sid: r.querySelector("[name=sSid]").value, mode: r.querySelector("[name=sMode]").value, value: num(r.querySelector("[name=sVal]").value) })).filter(x => x.sid && x.value), type: "ticket", date: today(), customer: pid(q("customer")), details: {}, saleRate: num(q("saleRate").value), buyRate: num(q("buyRate").value),
       sales: sale ? [{ acc: pid(q("customer")), cur: q("saleCur").value, amount: sale, note: "" }] : [],
       costs: cost ? [{ acc: pid(q("supplier")), cur: q("costCur").value, amount: cost, note: "" }] : [], comms: [],
       pays: payLines().map(({ _row, ...p }) => p), note: "" };
@@ -1258,8 +1281,11 @@ function viewMobile() {
       if (pc !== sc && !ri.value) ri.value = num(q("saleRate").value) || sarRate() || "";
       const rt = num(ri.value); r.querySelector(".pinfo").textContent = pc !== sc && amt && rt ? `= ${fmt(sc === "EGP" ? amt * rt : amt / rt)} ${CUR[sc]} هتتخصم من حساب العميل` : "";
     });
-    const o = build(), c = calcOp(o), ps = o.customer || q("customer").value ? payStatus({ ...o, customer: o.customer || "x", sales: o.sales.map(l => ({ ...l, acc: o.customer || "x" })), pays: o.pays.map(p => ({ ...p, from: o.customer || "x" })) }) : null;
-    f.querySelector("#ms").innerHTML = `<div><span>البيع</span><b>${fmt(c.saleE)} ج</b></div><div><span>التكلفة</span><b>${fmt(c.costE)} ج</b></div><div><span>الربح</span><b class="${c.profit < 0 ? "neg" : "pos"}">${fmt(c.profit)} ج</b></div>${ps && ps.st !== "none" ? `<div style="grid-column:1/-1"><span>الدفع</span>${ps.html}</div>` : ""}`;
+    const o = build(), c = calcOp(o);
+    $$("#msplits .msp").forEach(r => { const v = num(r.querySelector("[name=sVal]").value); r.querySelector("[name=sCalc]").value = fmt(r.querySelector("[name=sMode]").value === "fixed" ? v : c.net * v / 100); });
+    const shTxt = staffShares(o, c.net).map(sh => `${esc(staffBy(sh.sid)?.name || "")}: ${fmt(sh.amount)}`).join(" · ");
+    const ps = o.customer || q("customer").value ? payStatus({ ...o, customer: o.customer || "x", sales: o.sales.map(l => ({ ...l, acc: o.customer || "x" })), pays: o.pays.map(p => ({ ...p, from: o.customer || "x" })) }) : null;
+    f.querySelector("#ms").innerHTML = `<div><span>البيع</span><b>${fmt(c.saleE)} ج</b></div><div><span>التكلفة</span><b>${fmt(c.costE)} ج</b></div><div><span>الربح</span><b class="${c.profit < 0 ? "neg" : "pos"}">${fmt(c.profit)} ج</b></div>${ps && ps.st !== "none" ? `<div style="grid-column:1/-1"><span>الدفع</span>${ps.html}</div>` : ""}${shTxt ? `<div style="grid-column:1/-1"><span>نصيب الموظفين</span>${shTxt}</div>` : ""}`;
   };
   f.addEventListener("input", draw); f.addEventListener("change", draw); draw();
   q("customer").addEventListener("change", () => setTimeout(() => { const a = acc(pid(q("customer"))); if (a) { if (!q("mobile").value && a.phone) q("mobile").value = a.phone; } if (!q("pax").value) q("pax").value = a ? a.name : q("customer").value.trim(); }, 0));
@@ -1277,14 +1303,177 @@ function viewMobile() {
       const id = api.newId("ops"), W = []; o.no = await api.nextNo("op");
       const closed = q("closed").checked; o.status = closed ? "closed" : "open"; o.closedDate = closed ? today() : "";
       o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: c.commT, net: c.net, sale: c.sale, cost: c.cost, comms: c.comms };
-      o.files = [];
-      for (const file of q("img").files) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, opId: id, ts: Date.now() } }); o.files.push({ id: fid, name: file.name }); }
+      stampStaff(o); o.files = [];
+      for (const file of q("img").files) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, opId: id, ts: Date.now(), staffEmails: o.staffEmails } }); o.files.push({ id: fid, name: file.name }); }
       o.commIds = []; o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email; o.via = "mobile";
       W.unshift({ col: "ops", id, data: o }); await api.commit(W);
       S.dirty = false; S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...o }]); toast(`✅ اتحفظت التذكرة ${o.no}`); viewMobile(); scrollTo(0, 0);
     } catch (e) { toast("لم يتم الحفظ: " + e.message); $("#msv").disabled = false; $("#msv").textContent = "حفظ التذكرة"; }
   };
 }
+
+/* ---------- staff, targets & payroll ---------- */
+const TIERS = [[25000, 25], [20000, 20], [15000, 15], [10000, 10], [5000, 5]];
+const tierPct = p => (TIERS.find(([t]) => p >= t) || [0, 0])[1];
+const staffBy = id => (S.staff || []).find(x => x.id === id);
+const myStaff = () => (S.staff || []).find(x => (x.email || "").toLowerCase() === S.email);
+const staffOpts = (sel, blank = "— اختار —") => `<option value="">${blank}</option>` + (S.staff || []).filter(x => !x.off).sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map(x => `<option value="${x.id}" ${x.id === sel ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+const DEFAULT_STAFF = [
+  ["أحمد", 3500, "tier"], ["ابتسام", 3500, "tier"], ["ندى", 3500, "tier"], ["ياسمين", 3500, "tier"],
+  ["أشرف", 0, "flat", 25], ["مروان", 6000, "tier"], ["عبدالرحمن", 10000, "owner"]
+];
+// how the operation's net profit is split between staff
+function staffShares(o, net = (o.calc?.net ?? calcOp(o).net)) {
+  const out = []; let other = 0;
+  (o.splits || []).forEach(s => { if (!s.sid || !num(s.value)) return; const a = r2(s.mode === "fixed" ? num(s.value) : net * num(s.value) / 100); other += a; out.push({ sid: s.sid, amount: a, split: true, mode: s.mode, value: num(s.value) }); });
+  if (o.staffId) out.unshift({ sid: o.staffId, amount: r2(net - other), main: true });
+  return out;
+}
+function stampStaff(o) {
+  const sh = staffShares(o);
+  o.shares = sh; o.staffIds = [...new Set(sh.map(x => x.sid))];
+  o.staffEmails = [...new Set(o.staffIds.map(id => (staffBy(id)?.email || "").toLowerCase()).filter(Boolean))];
+  o.staffName = staffBy(o.staffId)?.name || ""; o.custName = accName(o.customer);
+}
+function payroll(m, ops = S.ops, staff = S.staff || []) {
+  const rows = staff.filter(x => !x.off).map(st => {
+    let done = 0, exp = 0, n = 0;
+    ops.forEach(o => (o.shares || []).forEach(sh => {
+      if (sh.sid !== st.id) return;
+      if (o.status === "closed" && monthOf(o.closedDate || o.date) === m) { done += sh.amount; n++; }
+      else if (o.status !== "closed") exp += sh.amount;
+    }));
+    const pct = st.scheme === "owner" ? 0 : st.scheme === "flat" ? num(st.flatRate) : tierPct(done);
+    const comm = r2(Math.max(0, done) * pct / 100), salary = num(st.salary);
+    const next = st.scheme === "tier" ? TIERS.slice().reverse().find(([t]) => done < t) : null;
+    return { st, done: r2(done), exp: r2(exp), n, pct, comm, salary, total: r2(salary + comm), next };
+  });
+  return rows;
+}
+const schemeTxt = st => st.scheme === "owner" ? "مدير — راتب + صافي الأرباح" : st.scheme === "flat" ? `عمولة ثابتة ${num(st.flatRate)}%` : "شرائح التارجت";
+
+let stM = null;
+function viewStaff() {
+  stM = stM || monthOf(today());
+  const staff = S.staff || [];
+  if (!staff.length) {
+    $("#view").innerHTML = `<h1>الموظفين والأرباح</h1><div class="card"><p>لسه مفيش موظفين متسجلين. أضيف الموظفين الافتراضيين؟</p><p class="mut">${DEFAULT_STAFF.map(d => `${d[0]} (${d[2] === "owner" ? "مدير " + d[1] : d[2] === "flat" ? "عمولة " + d[3] + "%" : d[1] + " + عمولة"})`).join(" · ")}</p><button class="btn" id="seed">أضفهم</button></div>`;
+    $("#seed").onclick = async () => { await api.commit(DEFAULT_STAFF.map(([name, salary, scheme, flatRate], i) => ({ col: "staff", id: api.newId("staff"), data: { name, salary, scheme, flatRate: flatRate || 0, order: i, email: "", createdAt: Date.now() } }))); toast("اتضافوا"); };
+    return;
+  }
+  const rows = payroll(stM), E = entries(), mf = monthFigures(stM, E);
+  const owner = rows.find(r => r.st.scheme === "owner");
+  const salaries = r2(rows.reduce((s, r) => s + r.salary, 0)), comms = r2(rows.reduce((s, r) => s + r.comm, 0));
+  const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM && !o.staffId).reduce((s, o) => s + (o.calc?.net || 0), 0));
+  const companyNet = r2(mf.net - salaries - comms - mf.exp);
+  $("#view").innerHTML = `<div class="row"><h1>الموظفين والأرباح</h1><span class="sp"></span><input type="month" id="sm" value="${stM}" style="width:auto"><button class="btn o" id="ns">+ موظف</button></div>
+  <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th></th></tr>
+  ${rows.map(r => `<tr class="cl" data-st="${r.st.id}"><td><b>${esc(r.st.name)}</b>${r.st.email ? `<br><small class="mut" dir="ltr">${esc(r.st.email)}</small>` : ""}</td><td><small>${schemeTxt(r.st)}</small></td><td>${N(r.done)} <small class="mut">(${r.n})</small></td><td class="mut">${N(r.exp)}</td>
+   <td>${r.st.scheme === "owner" ? "—" : r.pct + "%"}</td><td>${N(r.comm, "pos")}</td><td>${N(r.salary)}</td><td><b>${r.st.scheme === "owner" ? N(r.salary + Math.max(0, companyNet)) : N(r.total)}</b></td>
+   <td><small class="mut">${r.next ? `فاضل ${fmt(r.next[0] - r.done)} للـ ${r.next[1]}%` : r.st.scheme === "tier" ? "أعلى شريحة ✓" : ""}</small></td><td><button class="btn g sm" data-e="${r.st.id}">تعديل</button></td></tr>`).join("")}
+  <tr><th colspan="2">الإجمالي</th><th>${N(rows.reduce((s, r) => s + r.done, 0))}</th><th>${N(rows.reduce((s, r) => s + r.exp, 0))}</th><th></th><th>${N(comms)}</th><th>${N(salaries)}</th><th>${N(salaries + comms)}</th><th colspan="2"></th></tr></table></div>
+  <div class="grid g2">
+   <div class="card"><h2>صافي الشركة — ${monthName(stM)}</h2><table>
+    <tr><td>صافي ربح العمليات المقفولة</td><td>${N(mf.net, "pos")}</td></tr>
+    ${unassigned ? `<tr><td class="mut">منها عمليات من غير موظف</td><td class="mut">${N(unassigned)}</td></tr>` : ""}
+    <tr><td>− الرواتب الثابتة (شامل المدير)</td><td>${N(salaries, "neg")}</td></tr>
+    <tr><td>− عمولات الموظفين</td><td>${N(comms, "neg")}</td></tr>
+    <tr><td>− المصاريف</td><td>${N(mf.exp, "neg")}</td></tr>
+    <tr style="font-weight:800;font-size:16px"><td>صافي أرباح الشركة</td><td class="${companyNet < 0 ? "neg" : "pos"}">${N(companyNet)}</td></tr>
+    ${owner ? `<tr><td>مستحق ${esc(owner.st.name)} (راتب + الصافي)</td><td><b>${N(owner.salary + Math.max(0, companyNet))}</b></td></tr>` : ""}</table></div>
+   <div class="card"><h2>شرائح العمولة</h2><table><tr><th>ربح الموظف في الشهر</th><th>النسبة</th></tr><tr><td>أقل من 5,000</td><td>0%</td></tr><tr><td>5,000 – 10,000</td><td>5%</td></tr><tr><td>10,000 – 15,000</td><td>10%</td></tr><tr><td>15,000 – 20,000</td><td>15%</td></tr><tr><td>20,000 – 25,000</td><td>20%</td></tr><tr><td>25,000 فأكتر</td><td>25% (الحد الأقصى)</td></tr></table>
+   <p class="mut" style="font-size:12px">النسبة بتتحسب على إجمالي ربح الموظف في الشهر من العمليات المقفولة. ربح كل عملية = صافي ربحها بعد العمولات الخارجية، وبيتقسم بين الموظفين حسب المكتوب في العملية.</p></div></div>
+  <div id="sd"></div>`;
+  $("#sm").onchange = e => { stM = e.target.value || monthOf(today()); viewStaff(); };
+  $("#ns").onclick = () => staffModal({ scheme: "tier", salary: 3500 });
+  $$("[data-e]").forEach(b => b.onclick = e => { e.stopPropagation(); staffModal(staffBy(b.dataset.e)); });
+  $$("tr[data-st]").forEach(r => r.onclick = () => staffDetail(r.dataset.st));
+}
+function staffDetail(sid) {
+  const st = staffBy(sid), list = S.ops.filter(o => (o.shares || []).some(s => s.sid === sid) && ((o.status === "closed" && monthOf(o.closedDate || o.date) === stM) || o.status !== "closed")).sort(byNew);
+  $("#sd").innerHTML = `<div class="card"><h2>عمليات ${esc(st.name)} — ${monthName(stM)} + المفتوحة</h2>${list.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>العميل</th><th>صافي ربح العملية</th><th>نصيبه</th><th>الحالة</th></tr>${list.map(o => { const sh = o.shares.filter(s => s.sid === sid).reduce((a, s) => a + s.amount, 0); return `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.customer))}</td><td>${N(o.calc?.net)}</td><td><b>${N(sh)}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
+  bindRows($("#sd")); $("#sd").scrollIntoView({ behavior: "smooth" });
+}
+function staffModal(st = {}) {
+  modal(`<h2>${st.id ? "تعديل " + esc(st.name) : "موظف جديد"}</h2><div class="grid g2">
+   <div><label>الاسم</label><input id="sn" value="${esc(st.name || "")}"></div>
+   <div><label>إيميل جوجل (عشان يدخل يشوف عملياته)</label><input id="se" dir="ltr" value="${esc(st.email || "")}" placeholder="name@gmail.com"></div>
+   <div><label>الراتب الثابت</label><input id="ss" inputmode="decimal" value="${st.salary ?? ""}"></div>
+   <div><label>نظام العمولة</label><select id="sk"><option value="tier">شرائح التارجت (0–25%)</option><option value="flat">نسبة ثابتة على كل الربح</option><option value="owner">مدير (راتب + صافي الأرباح)</option></select></div>
+   <div id="sfw"><label>النسبة الثابتة %</label><input id="sf" inputmode="decimal" value="${st.flatRate || ""}"></div>
+   <div><label class="chk"><input type="checkbox" id="so" ${st.off ? "checked" : ""}> موقوف (مايظهرش)</label></div></div>
+   <p class="mut" style="font-size:12px">لما تكتب الإيميل، الموظف يقدر يدخل على النظام ويشوف عملياته وأرباحه وإيصالاته بس.</p>
+   <br><div class="row"><button class="btn" id="sv">حفظ</button><button class="btn g" id="cx">إلغاء</button></div>`, (m, close) => {
+    $("#sk", m).value = st.scheme || "tier"; const tg = () => $("#sfw", m).style.display = $("#sk", m).value === "flat" ? "" : "none"; $("#sk", m).onchange = tg; tg();
+    $("#cx", m).onclick = close;
+    $("#sv", m).onclick = async () => {
+      const name = $("#sn", m).value.trim(), email = $("#se", m).value.trim().toLowerCase();
+      if (!name) return toast("اكتب الاسم");
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("الإيميل مش صحيح");
+      const id = st.id || api.newId("staff");
+      const data = { name, email, salary: num($("#ss", m).value), scheme: $("#sk", m).value, flatRate: num($("#sf", m).value), off: $("#so", m).checked, order: st.order ?? 50, createdAt: st.createdAt || Date.now() };
+      const W = [{ col: "staff", id, data }];
+      const old = (st.email || "").toLowerCase();
+      if (old && old !== email) { const u = S.users.find(x => x.id === old); if (u?.role === "staff") W.push({ col: "accUsers", id: old, del: true }); }
+      if (email && !S.users.some(x => x.id === email && x.role === "full") && email !== OWNER) W.push({ col: "accUsers", id: email, data: { role: "staff", staffId: id, addedAt: Date.now() } });
+      // refresh emails on this staff member's operations & attachments so their access follows the change
+      const tmp = (S.staff || []).filter(x => x.id !== id).concat([{ id, ...data }]); const keep = S.staff; S.staff = tmp;
+      S.ops.filter(o => (o.staffIds || []).includes(id)).forEach(o => { const c = { ...o }; stampStaff(c); W.push({ col: "ops", id: o.id, data: { staffEmails: c.staffEmails, staffName: c.staffName }, merge: true }); (o.files || []).forEach(f => W.push({ col: "accFiles", id: f.id, data: { staffEmails: c.staffEmails }, merge: true })); });
+      S.staff = keep;
+      try { await api.commit(W); toast("اتحفظ"); close(); } catch (e) { toast(e.message); }
+    };
+  });
+}
+
+/* ---------- staff member's own page (role staff) ---------- */
+let meM = null, meQ = "";
+async function viewMe() {
+  meM = meM || monthOf(today());
+  if (!S.meLoaded) {
+    $("#view").innerHTML = `<p class="mut">جاري التحميل…</p>`;
+    try {
+      S.staff = await api.query("staff", "email", S.email);
+      S.ops = await api.query("ops", "staffEmails", S.email, "array-contains");
+      S.meLoaded = true;
+    } catch (e) { $("#view").innerHTML = `<p class="warn">تعذر التحميل: ${esc(e.message)}</p>`; return; }
+  }
+  const me = S.staff[0];
+  if (!me) { $("#view").innerHTML = `<div class="card"><p>حسابك مش مربوط بموظف. كلم الإدارة.</p></div>`; return; }
+  const r = payroll(meM, S.ops, [me])[0];
+  const mine = S.ops.filter(o => (o.shares || []).some(s => s.sid === me.id)).sort(byNew);
+  $("#view").innerHTML = `<div class="row"><h1>أهلاً ${esc(me.name)}</h1><span class="sp"></span><input type="month" id="mm" value="${meM}" style="width:auto"></div>
+  <div class="grid g4">
+   <div class="stat"><span>ربح عملياتك المقفولة — ${monthName(meM)}</span><b class="pos">${N(r.done)} ج</b><small class="mut">${r.n} عملية</small></div>
+   <div class="stat"><span>نسبة عمولتك</span><b>${me.scheme === "owner" ? "—" : r.pct + "%"}</b><small class="mut">${r.next ? `فاضلك ${fmt(r.next[0] - r.done)} ج وتوصل ${r.next[1]}%` : me.scheme === "tier" ? "وصلت أعلى شريحة 👏" : schemeTxt(me)}</small></div>
+   <div class="stat"><span>عمولتك</span><b class="pos">${N(r.comm)} ج</b><small class="mut">+ الراتب ${fmt(r.salary)} = ${fmt(r.total)} ج</small></div>
+   <div class="stat"><span>ربح متوقع (عمليات لسه مفتوحة)</span><b style="color:#a35d00">${N(r.exp)} ج</b></div></div><br>
+  <div class="card"><div class="row"><h2 style="margin:0">عملياتك</h2><span class="sp"></span><input id="mq" style="max-width:320px" placeholder="بحث: اسم، PNR، رقم قيد…" value="${esc(meQ)}"></div><br><div id="ml"></div></div>`;
+  const run = () => {
+    meQ = $("#mq").value.trim(); const q = meQ.toLowerCase();
+    const l = mine.filter(o => !q || [o.no, o.custName, ...Object.values(o.details || {})].join(" ").toLowerCase().includes(q));
+    $("#ml").innerHTML = l.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>التفاصيل</th><th>البيع ج</th><th>نصيبك</th><th>الحالة</th></tr>${l.map(o => `<tr class="cl" data-mo="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(o.custName || "")}</td><td>${esc([o.details?.pax, o.details?.pnr].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td><b>${N(o.shares.filter(s => s.sid === me.id).reduce((a, s) => a + s.amount, 0))}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد عمليات</p>`;
+    $$("[data-mo]").forEach(t => t.onclick = () => meOp(S.ops.find(o => o.id === t.dataset.mo), me));
+  };
+  $("#mq").oninput = run; $("#mm").onchange = e => { meM = e.target.value || monthOf(today()); viewMe(); }; run();
+}
+function meOp(o, me) {
+  const dl = DETAILS[o.type] || [];
+  modal(`<h2>عملية ${esc(o.no)} — ${TYPES[o.type]}</h2><div class="kv"><div><span>التاريخ</span>${esc(o.date)}</div><div><span>العميل</span>${esc(o.custName || "")}</div>${dl.filter(([k]) => o.details?.[k]).map(([k, lb]) => `<div><span>${lb}</span><b>${esc(o.details[k])}</b></div>`).join("")}</div><br>
+  <table><tr><td>البيع</td><td>${N(o.calc?.saleE)} ج</td></tr><tr><td>التكلفة</td><td>${N(o.calc?.costE)} ج</td></tr><tr><td>صافي ربح العملية</td><td>${N(o.calc?.net)} ج</td></tr>
+  ${(o.shares || []).map(s => `<tr><td>${s.sid === me.id ? "<b>نصيبك</b>" : "موظف آخر"}${s.split ? ` <small class="mut">(${s.mode === "fixed" ? "مبلغ ثابت" : s.value + "%"})</small>` : ""}</td><td>${N(s.amount)} ج</td></tr>`).join("")}</table>
+  <h3>الإيصالات</h3><div class="thumbs" id="mf2">${(o.files || []).map(f => `<div class="t" data-f="${f.id}">⏳ ${esc(f.name)}</div>`).join("") || `<p class="mut">لا يوجد</p>`}</div><br><button class="btn g" id="cx">قفل</button>`, (m, close) => {
+    $("#cx", m).onclick = close;
+    (o.files || []).forEach(async f => { const d = await api.get("accFiles", f.id).catch(() => null); const el = $(`#mf2 [data-f="${f.id}"]`, m); if (!el) return; if (!d) { el.textContent = "🔒 " + f.name; return; } el.innerHTML = d.data.startsWith("data:image") ? `<img src="${d.data}">` : `📄 ${esc(f.name)}`; el.onclick = () => openData(d.data); });
+  });
+}
+
+/* ---------- clear-selected-files button for every multi-file input ---------- */
+document.addEventListener("change", e => {
+  const i = e.target; if (!(i instanceof HTMLInputElement) || i.type !== "file" || i.id === "fl") return;
+  let b = i.nextElementSibling;
+  if (!b || !b.classList?.contains("fclr")) { b = document.createElement("button"); b.type = "button"; b.className = "btn red sm fclr"; b.style.marginTop = "6px"; i.after(b); b.onclick = () => { i.value = ""; i.dispatchEvent(new Event("change", { bubbles: true })); }; }
+  b.style.display = i.files.length ? "" : "none"; b.textContent = `✕ شيل ${i.files.length > 1 ? "الـ " + i.files.length + " ملفات" : "الملف"}`;
+}, true);
 
 boot();
 if (DEMO) window.__t = { applyAI };
