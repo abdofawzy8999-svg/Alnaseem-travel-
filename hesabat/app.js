@@ -455,6 +455,13 @@ function viewHome() {
    <div class="card"><h2>الخزن والبنوك والعهد</h2>${money.length ? `<table><tr><th>الحساب</th><th>النوع</th><th>جنيه</th><th>ريال</th></tr>${money.map(a => `<tr class="cl" data-a="${a.id}"><td>${esc(a.name)}</td><td class="mut">${KINDS[a.kind]}</td><td>${N(bal(a.id, "EGP"))}</td><td>${N(bal(a.id, "SAR"))}</td></tr>`).join("")}<tr><th colspan="2">الإجمالي</th><th>${N(P.cash.EGP)}</th><th>${N(P.cash.SAR)}</th></tr></table>` : `<p class="mut">لسه مفيش حسابات خزنة أو بنك أو عهدة — حددها من صفحة الحسابات (تغيير النوع)</p>`}</div>
    <div class="card"><h2>عمليات مفتوحة</h2>${opsTable(open.slice(0, 8))}</div>
   </div>
+  <div class="grid g2">${["in", "out"].map(side => {
+    const sg = side === "in" ? 1 : -1, part = (v) => Math.max(0, sg * v);
+    const L = S.accounts.filter(a => isPerson(a.kind)).map(a => ({ a, E: part(bal(a.id, "EGP")), Sr: part(bal(a.id, "SAR")) })).filter(x => x.E > 0.009 || x.Sr > 0.009)
+      .sort((x, y) => (y.E + y.Sr * (rate || 13)) - (x.E + x.Sr * (rate || 13)));
+    return `<div class="card"><h2>${side === "in" ? "لينا عند الناس" : "علينا للناس"} <small class="mut">(${L.length})</small></h2>${L.length ? `<div class="tw" style="max-height:420px;overflow:auto"><table><tr><th>الحساب</th><th>النوع</th><th>جنيه</th><th>ريال</th></tr>${L.map(x => `<tr class="cl" data-a="${x.a.id}"><td>${esc(x.a.name)}</td><td class="mut">${KINDS[x.a.kind]}</td><td>${x.E ? N(x.E, side === "in" ? "pos" : "neg") : ""}</td><td>${x.Sr ? N(x.Sr, side === "in" ? "pos" : "neg") : ""}</td></tr>`).join("")}
+     <tr><th colspan="2">الإجمالي</th><th>${N(P[side].EGP)}</th><th>${N(P[side].SAR)}</th></tr></table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
+  }).join("")}</div>
   <div class="card"><h2>آخر العمليات</h2>${opsTable([...S.ops].sort(byNew).slice(0, 10))}</div>`;
   bindRows(); $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal(); $("#nx").onclick = () => fxModal(); $("#ne").onclick = () => entryModal();
   $("#rateS").onclick = () => { const v = num($("#rate").value); if (!v) return toast("اكتب سعر الريال"); saveSettings({ sarRate: v }).then(() => { toast("تم حفظ سعر الريال"); viewHome(); }).catch(e => toast(e.message)); };
