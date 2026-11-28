@@ -54,6 +54,7 @@ async function firebaseApi() {
     logout: () => A.signOut(auth),
     watch: (col, cb) => F.onSnapshot(F.collection(db, col), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => toast("خطأ صلاحيات: " + col)),
     newId: col => F.doc(F.collection(db, col)).id,
+    list: async col => (await F.getDocs(F.collection(db, col))).docs.map(d => ({ id: d.id, ...d.data() })),
     get: async (col, id) => { const s = await F.getDoc(F.doc(db, col, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
     commit: async list => {
       for (let i = 0; i < list.length; i += 400) {
@@ -87,7 +88,7 @@ async function firebaseApi() {
   };
 }
 function demoApi() {
-  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {} }, L = {};
+  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {}, closings: {}, snapshots: {} }, L = {};
   const fire = col => (L[col] || []).forEach(cb => cb(Object.entries(mem[col]).map(([id, d]) => ({ id, ...d }))));
   let seq = 0, cnt = { op: 0, tr: 0 };
   const seed = [["c1", "الخزينة - كاش", "cash"], ["b1", "إنستاباي / بنك", "bank"], ["s1", "مصر للطيران", "supplier"], ["s2", "وكيل التأشيرات - الرياض", "supplier"], ["p1", "أحمد (موظف)", "partner"], ["u1", "عهدة أحمد", "custody"], ["k1", "محمد علي", "customer", "01001234567"], ["k2", "شركة الأمل للمقاولات", "company", "0225551234"]];
@@ -96,6 +97,7 @@ function demoApi() {
     onAuth: cb => setTimeout(() => cb({ email: OWNER || "demo@x", displayName: "تجربة" }), 50),
     login: async () => { }, logout: async () => location.reload(),
     watch: (col, cb) => { (L[col] = L[col] || []).push(cb); setTimeout(() => fire(col), 10); },
+    list: async col => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })),
     newId: () => "d" + (++seq) + Math.random().toString(36).slice(2, 6),
     get: async (col, id) => mem[col][id] ? { id, ...mem[col][id] } : null,
     commit: async list => { const cs = new Set(); list.forEach(o => { o.del ? delete mem[o.col][o.id] : mem[o.col][o.id] = o.merge ? { ...mem[o.col][o.id], ...clean(o.data) } : clean(o.data); cs.add(o.col); }); cs.forEach(fire); },
@@ -174,6 +176,8 @@ async function boot() {
     $("#hdr").style.display = ""; $("#who").textContent = u.displayName || S.email;
     if (S.role === "full") {
       ["accounts", "ops", "transfers"].forEach(c => api.watch(c, d => { S[c] = d; S.ready[c] = 1; refresh(); }));
+      api.watch("accMeta", d => { S.meta = Object.fromEntries(d.map(x => [x.id, x])); });
+      api.watch("closings", d => { S.closings = d; });
       if (S.email === OWNER) api.watch("accUsers", d => { S.users = d; refresh(); });
     }
     buildNav(); route();
@@ -192,14 +196,14 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["home", "الرئيسية"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات والعملاء"], ["transfers", "التحويلات"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["home", "الرئيسية"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
 }
 function refresh() {
   // re-render read-only pages when data changes; never wipe an open form
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) return;
-  if (!S.loaded) { S.loaded = true; return route(); }
+  if (!S.loaded) { S.loaded = true; setTimeout(saveSnapshot, 4000); return route(); }
   if (S.dirty || /\/(new|edit)$/.test(location.hash)) return refreshPickers();
   route(true);
 }
@@ -219,6 +223,8 @@ function route() {
   else if (p === "acc") viewAcc(id);
   else if (p === "transfers") viewTransfers();
   else if (p === "reports") viewReports();
+  else if (p === "collect") viewCollect();
+  else if (p === "close") viewClose();
   else if (p === "users") viewUsers();
   else viewHome();
   if (arguments[0]) scrollTo(0, y);
@@ -310,36 +316,105 @@ function accountModal(a = {}, done) {
 
 /* ---------- views: home ---------- */
 function monthOf(d) { return (d || "").slice(0, 7); }
+/* ---------- shared figures ---------- */
+const DAY = 864e5;
+const daysSince = d => d ? Math.floor((Date.parse(today()) - Date.parse(d)) / DAY) : null;
+function sarRate() { return num(S.meta?.settings?.sarRate) || num([...S.ops].sort(byNew).find(o => num(o.saleRate))?.saleRate) || 0; }
+const custodyLimit = () => num(S.meta?.settings?.custodyLimit) || 20000;
+const toE = (o, rate = sarRate()) => r2((o.EGP || 0) + (o.SAR || 0) * rate);
+const isPerson = k => !isMoney(k) && k !== "expense";
+// last movement date for every account (new system entries + last date carried from the old program)
+function lastMoves() {
+  const L = {};
+  for (const e of entries()) if (e.date && (!L[e.acc] || e.date > L[e.acc])) L[e.acc] = e.date;
+  for (const a of S.accounts) {
+    const old = /آخر حركة (\d{4}-\d{2}-\d{2})/.exec(a.note || "")?.[1] || (a.createdAt ? new Date(a.createdAt).toISOString().slice(0, 10) : "");
+    if (old && (!L[a.id] || old > L[a.id])) L[a.id] = old;
+  }
+  return L;
+}
+function position(B = balances()) {
+  const P = { cash: { EGP: 0, SAR: 0 }, in: { EGP: 0, SAR: 0 }, out: { EGP: 0, SAR: 0 } };
+  for (const a of S.accounts) for (const c of ["EGP", "SAR"]) {
+    const v = B[a.id]?.[c] || 0;
+    if (isMoney(a.kind)) P.cash[c] += v; else if (a.kind !== "expense") { if (v > 0) P.in[c] += v; else P.out[c] -= v; }
+  }
+  for (const k in P) { P[k].EGP = r2(P[k].EGP); P[k].SAR = r2(P[k].SAR); }
+  P.net = { EGP: r2(P.cash.EGP + P.in.EGP - P.out.EGP), SAR: r2(P.cash.SAR + P.in.SAR - P.out.SAR) };
+  return P;
+}
+// month figures: closed ops by closing month + expenses booked to expense accounts
+function monthFigures(m, E = entries()) {
+  const rate = sarRate();
+  const ops = S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === m);
+  const sm = f => r2(ops.reduce((s, o) => s + (o.calc?.[f] || 0), 0));
+  const expAcc = new Set(S.accounts.filter(a => a.kind === "expense").map(a => a.id));
+  const exp = r2(E.filter(e => expAcc.has(e.acc) && monthOf(e.date) === m && e.kind !== "cost").reduce((s, e) => s + (e.cur === "SAR" ? e.amt * rate : e.amt), 0));
+  const f = { m, n: ops.length, sale: sm("saleE"), cost: sm("costE"), profit: sm("profit"), comm: sm("commT"), net: sm("net"), exp };
+  f.final = r2(f.net - exp);
+  return f;
+}
+const prevMonth = m => { const [y, mo] = m.split("-").map(Number); const d = new Date(y, mo - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+const monthName = m => new Date(m + "-01").toLocaleDateString("ar-EG", { month: "long", year: "numeric" });
+function pct(a, b) { if (!b) return a ? `<small class="pos">جديد</small>` : ""; const p = Math.round((a - b) / Math.abs(b) * 100); return `<small class="${p >= 0 ? "pos" : "neg"}">${p >= 0 ? "▲" : "▼"} ${Math.abs(p)}%</small>`; }
+function alerts(B, L) {
+  const A = [];
+  const late = S.accounts.filter(a => isPerson(a.kind) && ((B[a.id]?.EGP || 0) > 0 || (B[a.id]?.SAR || 0) > 0) && daysSince(L[a.id]) > 15);
+  if (late.length) A.push(`<a href="#/collect">⏰ <b>${late.length}</b> حساب عليهم فلوس ومفيش حركة من أكتر من 15 يوم — إجمالي ${fmt(late.reduce((s, a) => s + Math.max(0, B[a.id]?.EGP || 0), 0))} ج</a>`);
+  const oldOpen = S.ops.filter(o => o.status !== "closed" && daysSince(o.date) > 7);
+  if (oldOpen.length) A.push(`<a href="#/ops">📂 <b>${oldOpen.length}</b> عملية مفتوحة من أكتر من أسبوع: ${oldOpen.slice(0, 4).map(o => esc(o.no)).join("، ")}${oldOpen.length > 4 ? "…" : ""}</a>`);
+  S.accounts.filter(a => a.kind === "custody" && (B[a.id]?.EGP || 0) > custodyLimit()).forEach(a => A.push(`<a href="#/acc/${a.id}">👛 عهدة <b>${esc(a.name)}</b> وصلت ${fmt(B[a.id].EGP)} ج (الحد ${fmt(custodyLimit())})</a>`));
+  const lastClose = (S.closings || []).map(c => c.id).sort().pop();
+  if (S.accounts.some(a => isMoney(a.kind)) && lastClose !== today()) A.push(`<a href="#/close">🧮 متعملش تقفيل الخزنة النهارده${lastClose ? ` — آخر تقفيل ${esc(lastClose)}` : ""}</a>`);
+  if (!num(S.meta?.settings?.sarRate)) A.push(`<span>💱 اكتب سعر الريال تحت عشان الإجماليات تتحسب بالجنيه</span>`);
+  return A;
+}
+async function saveSettings(patch) { await api.commit([{ col: "accMeta", id: "settings", data: patch, merge: true }]); S.meta = S.meta || {}; S.meta.settings = { ...(S.meta.settings || {}), ...patch }; }
+// one snapshot per day of the financial position, so the past can be viewed later
+async function saveSnapshot() {
+  try {
+    if (S.role !== "full" || !S.accounts.length) return;
+    const B = balances(), P = position(B), rate = sarRate(), money = {};
+    S.accounts.filter(a => isMoney(a.kind)).forEach(a => money[a.id] = { name: a.name, EGP: B[a.id]?.EGP || 0, SAR: B[a.id]?.SAR || 0 });
+    await api.commit([{ col: "snapshots", id: today(), data: { date: today(), at: Date.now(), rate, cash: P.cash, in: P.in, out: P.out, net: P.net, netE: toE(P.net, rate), money, openOps: S.ops.filter(o => o.status !== "closed").length } }]);
+  } catch (e) { }
+}
+
+/* ---------- home ---------- */
 function viewHome() {
-  const B = balances(), m = monthOf(today());
-  const closedM = S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === m);
+  const B = balances(), L = lastMoves(), m = monthOf(today()), E = entries();
   const open = S.ops.filter(o => o.status !== "closed");
   const sumF = (arr, f) => r2(arr.reduce((s, o) => s + (o.calc?.[f] || 0), 0));
   const money = S.accounts.filter(a => isMoney(a.kind));
   const bal = (id, c) => B[id]?.[c] || 0;
-  const owe = S.accounts.filter(a => !isMoney(a.kind) && a.kind !== "expense" && (bal(a.id, "EGP") > 0 || bal(a.id, "SAR") > 0));
-  const P = { cash: { EGP: 0, SAR: 0 }, in: { EGP: 0, SAR: 0 }, out: { EGP: 0, SAR: 0 } };
-  for (const a of S.accounts) for (const c of ["EGP", "SAR"]) { const v = bal(a.id, c); if (isMoney(a.kind)) P.cash[c] += v; else if (a.kind !== "expense") { if (v > 0) P.in[c] += v; else P.out[c] -= v; } }
-  const two = o => `${N(o.EGP)} ج${o.SAR ? `<br>${N(o.SAR)} ر` : ""}`;
+  const P = position(B), rate = sarRate();
+  const cur = monthFigures(m, E), prev = monthFigures(prevMonth(m), E);
+  const two = o => `${N(o.EGP)} ج${o.SAR ? `<br><small>${N(o.SAR)} ر</small>` : ""}`;
+  const AL = alerts(B, L);
   $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><button class="btn" id="aiH">✨ إدخال بالكلام</button><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button></div>
-  <div class="grid g4">
-   <div class="stat"><span>صافي ربح الشهر (عمليات مقفولة)</span><b class="pos">${N(sumF(closedM, "net"))} ج</b></div>
-   <div class="stat"><span>إجمالي ربح الشهر قبل العمولات</span><b>${N(sumF(closedM, "profit"))} ج</b></div>
-   <div class="stat"><span>عمليات مفتوحة (${open.length}) - ربح متوقع</span><b style="color:#a35d00">${N(sumF(open, "net"))} ج</b></div>
-   <div class="stat"><span>حسابات عليها فلوس لينا</span><b>${owe.length}</b></div>
-  </div><br>
-  <div class="card"><h2>المركز المالي للشركة</h2><div class="grid g4">
-   <div class="stat"><span>فلوس الشركة (خزن + بنوك + عهد موظفين)</span><b>${two(P.cash)}</b></div>
-   <div class="stat"><span>لينا عند الناس (عملاء/موردين/موظفين)</span><b class="pos">${two(P.in)}</b></div>
-   <div class="stat"><span>علينا للناس (موردين/عمولات/مقدمات)</span><b class="neg">${two(P.out)}</b></div>
-   <div class="stat"><span>الصافي (فلوسنا + لينا − علينا)</span><b>${two({ EGP: r2(P.cash.EGP + P.in.EGP - P.out.EGP), SAR: r2(P.cash.SAR + P.in.SAR - P.out.SAR) })}</b></div>
+  ${AL.length ? `<div class="card alerts"><h2>تنبيهات</h2>${AL.map(a => `<div>${a}</div>`).join("")}</div>` : ""}
+  <div class="card"><div class="row"><h2 style="margin:0">المركز المالي دلوقتي</h2><span class="sp"></span><label style="margin:0">سعر الريال للتقارير</label><input id="rate" style="width:100px" inputmode="decimal" value="${rate || ""}"><button class="btn sm g" id="rateS">حفظ</button></div><br>
+   <div class="grid g4">
+   <div class="stat"><span>فلوس الشركة (خزن + بنوك + عهد)</span><b>${N(toE(P.cash))} ج</b><small class="mut">${fmt(P.cash.EGP)} ج + ${fmt(P.cash.SAR)} ر</small></div>
+   <div class="stat"><span>لينا عند الناس</span><b class="pos">${N(toE(P.in))} ج</b><small class="mut">${fmt(P.in.EGP)} ج + ${fmt(P.in.SAR)} ر</small></div>
+   <div class="stat"><span>علينا للناس</span><b class="neg">${N(toE(P.out))} ج</b><small class="mut">${fmt(P.out.EGP)} ج + ${fmt(P.out.SAR)} ر</small></div>
+   <div class="stat" style="border-color:var(--b)"><span>صافي وضع الشركة</span><b>${N(toE(P.net))} ج</b><small class="mut">${fmt(P.net.EGP)} ج + ${fmt(P.net.SAR)} ر</small></div>
   </div></div>
+  <div class="card"><div class="row"><h2 style="margin:0">${monthName(m)}</h2><span class="mut">مقارنة بـ ${monthName(prev.m)}</span><span class="sp"></span><a href="#/reports">التقارير الكاملة ←</a></div><br>
+   <div class="grid g4">
+    <div class="stat"><span>البيع (${cur.n} عملية مقفولة)</span><b>${N(cur.sale)} ج</b>${pct(cur.sale, prev.sale)}</div>
+    <div class="stat"><span>صافي ربح العمليات</span><b class="pos">${N(cur.net)} ج</b>${pct(cur.net, prev.net)}</div>
+    <div class="stat"><span>المصاريف</span><b class="neg">${N(cur.exp)} ج</b>${pct(cur.exp, prev.exp)}</div>
+    <div class="stat" style="border-color:var(--b)"><span>الربح النهائي بعد المصاريف</span><b class="${cur.final < 0 ? "neg" : "pos"}">${N(cur.final)} ج</b>${pct(cur.final, prev.final)}</div>
+    <div class="stat"><span>عمليات مفتوحة (${open.length}) - ربح متوقع</span><b style="color:#a35d00">${N(sumF(open, "net"))} ج</b></div>
+   </div></div>
   <div class="grid g2">
-   <div class="card"><h2>الخزن والبنوك والعهد</h2>${money.length ? `<table><tr><th>الحساب</th><th>النوع</th><th>جنيه</th><th>ريال</th></tr>${money.map(a => `<tr class="cl" data-a="${a.id}"><td>${esc(a.name)}</td><td class="mut">${KINDS[a.kind]}</td><td>${N(bal(a.id, "EGP"))}</td><td>${N(bal(a.id, "SAR"))}</td></tr>`).join("")}<tr><th colspan="2">الإجمالي</th><th>${N(P.cash.EGP)}</th><th>${N(P.cash.SAR)}</th></tr></table>` : `<p class="mut">اعمل حساب خزينة أو بنك من صفحة الحسابات</p>`}</div>
+   <div class="card"><h2>الخزن والبنوك والعهد</h2>${money.length ? `<table><tr><th>الحساب</th><th>النوع</th><th>جنيه</th><th>ريال</th></tr>${money.map(a => `<tr class="cl" data-a="${a.id}"><td>${esc(a.name)}</td><td class="mut">${KINDS[a.kind]}</td><td>${N(bal(a.id, "EGP"))}</td><td>${N(bal(a.id, "SAR"))}</td></tr>`).join("")}<tr><th colspan="2">الإجمالي</th><th>${N(P.cash.EGP)}</th><th>${N(P.cash.SAR)}</th></tr></table>` : `<p class="mut">لسه مفيش حسابات خزنة أو بنك أو عهدة — حددها من صفحة الحسابات (تغيير النوع)</p>`}</div>
    <div class="card"><h2>عمليات مفتوحة</h2>${opsTable(open.slice(0, 8))}</div>
   </div>
   <div class="card"><h2>آخر العمليات</h2>${opsTable([...S.ops].sort(byNew).slice(0, 10))}</div>`;
   bindRows(); $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal();
+  $("#rateS").onclick = () => { const v = num($("#rate").value); if (!v) return toast("اكتب سعر الريال"); saveSettings({ sarRate: v }).then(() => { toast("تم حفظ سعر الريال"); viewHome(); }).catch(e => toast(e.message)); };
 }
 const byNew = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.no || "").localeCompare(a.no || "");
 function opsTable(list) {
@@ -612,22 +687,184 @@ function printStatement(a, rows, bal) {
 }
 
 /* ---------- accounts ---------- */
-let accF = { k: "customer", q: "" };
+let accF = { k: "", q: "" };
 function viewAccounts() {
-  const B = balances();
-  $("#view").innerHTML = `<div class="row"><h1>الحسابات والعملاء</h1><span class="sp"></span><button class="btn o" id="na">+ حساب جديد</button></div>
-  <div class="tabs" id="tb">${[["", "الكل"], ...Object.entries(KINDS)].map(([k, t]) => `<button data-k="${k}" class="${accF.k === k ? "on" : ""}">${t}</button>`).join("")}</div>
-  <div class="card"><input id="q" placeholder="ابحث بالاسم أو رقم الموبايل…" value="${esc(accF.q)}"></div><div id="res"></div>`;
+  const B = balances(), L = lastMoves(), sel = new Set();
+  $("#view").innerHTML = `<div class="row"><h1>الحسابات</h1><span class="sp"></span><button class="btn o" id="na">+ حساب جديد</button></div>
+  <div class="tabs" id="tb">${[["", "الكل"], ...Object.entries(KINDS)].map(([k, t]) => `<button data-k="${k}" class="${accF.k === k ? "on" : ""}">${t} <small>${k ? S.accounts.filter(a => a.kind === k).length : S.accounts.length}</small></button>`).join("")}</div>
+  <div class="card row"><input id="q" style="flex:1;min-width:200px" placeholder="ابحث بالاسم أو رقم الموبايل…" value="${esc(accF.q)}">
+   <span id="bulk" class="row" style="display:none"><b id="bn"></b><select id="bk" style="width:auto">${Object.entries(KINDS).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select><button class="btn sm" id="ba">غيّر النوع للمحدد</button><button class="btn sm g" id="bc">إلغاء التحديد</button></span></div>
+  <div id="res"></div>`;
+  const upd = () => { $("#bulk").style.display = sel.size ? "" : "none"; $("#bn").textContent = `${sel.size} محدد`; };
   const run = () => {
     accF.q = $("#q").value.trim(); const q = accF.q.toLowerCase();
     const list = S.accounts.filter(a => (!accF.k || a.kind === accF.k) && (!q || (a.name + " " + (a.phone || "")).toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name, "ar"));
-    $("#res").innerHTML = list.length ? `<div class="tw"><table><tr><th>الاسم</th><th>الموبايل</th><th>النوع</th><th>رصيد جنيه</th><th>رصيد ريال</th><th>عمليات</th></tr>
-    ${list.map(a => { const b = B[a.id] || {}; return `<tr class="cl" data-a="${a.id}"><td><b>${esc(a.name)}</b></td><td class="n">${esc(a.phone || "")}</td><td>${KINDS[a.kind]}</td><td>${balTxt(b.EGP || 0, a.kind)}</td><td>${balTxt(b.SAR || 0, a.kind)}</td><td>${S.ops.filter(o => o.customer === a.id).length || ""}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا توجد نتائج</p>`;
+    const tE = list.reduce((s, a) => s + (B[a.id]?.EGP || 0), 0), tS = list.reduce((s, a) => s + (B[a.id]?.SAR || 0), 0);
+    $("#res").innerHTML = list.length ? `<p class="mut">${list.length} حساب · صافي الرصيد ${fmt(tE)} ج${tS ? " و " + fmt(tS) + " ر" : ""}</p><div class="tw"><table><tr><th style="width:30px"><input type="checkbox" id="all" style="width:auto"></th><th>الاسم</th><th>الموبايل</th><th>النوع</th><th>رصيد جنيه</th><th>رصيد ريال</th><th>آخر حركة</th></tr>
+    ${list.map(a => { const b = B[a.id] || {}; return `<tr class="cl" data-a="${a.id}"><td><input type="checkbox" class="ck" data-id="${a.id}" style="width:auto" ${sel.has(a.id) ? "checked" : ""}></td><td><b>${esc(a.name)}</b></td><td class="n">${esc(a.phone || "")}</td><td>${KINDS[a.kind]}</td><td>${balTxt(b.EGP || 0, a.kind)}</td><td>${balTxt(b.SAR || 0, a.kind)}</td><td class="n mut">${esc(L[a.id] || "")}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا توجد نتائج</p>`;
     bindRows($("#res"));
+    $$("#res .ck").forEach(c => { c.onclick = e => e.stopPropagation(); c.onchange = () => { c.checked ? sel.add(c.dataset.id) : sel.delete(c.dataset.id); upd(); }; c.closest("td").onclick = e => e.stopPropagation(); });
+    if ($("#all")) $("#all").onchange = e => { list.forEach(a => e.target.checked ? sel.add(a.id) : sel.delete(a.id)); $$("#res .ck").forEach(c => c.checked = e.target.checked); upd(); };
   };
-  $("#tb").onclick = e => { if (e.target.dataset.k === undefined) return; accF.k = e.target.dataset.k; $$("#tb button").forEach(b => b.classList.toggle("on", b === e.target)); run(); };
+  $("#ba").onclick = async () => {
+    const k = $("#bk").value; if (!sel.size) return;
+    try { await api.commit([...sel].map(id => ({ col: "accounts", id, data: { kind: k }, merge: true }))); toast(`اتغير نوع ${sel.size} حساب إلى ${KINDS[k]}`); sel.clear(); }
+    catch (e) { toast(e.message); }
+  };
+  $("#bc").onclick = () => { sel.clear(); upd(); run(); };
+  $("#tb").onclick = e => { const b = e.target.closest("button"); if (!b) return; accF.k = b.dataset.k; $$("#tb button").forEach(x => x.classList.toggle("on", x === b)); run(); };
   $("#q").oninput = run; $("#na").onclick = () => accountModal({ kind: accF.k || "customer" }); run();
 }
+
+/* ---------- collections (التحصيل) ---------- */
+let colF = { q: "", d: 0 };
+function waLink(phone, text) {
+  let p = String(phone || "").replace(/\D/g, ""); if (!p || p.length < 9) return "";
+  if (p.startsWith("00")) p = p.slice(2); else if (p.startsWith("01") && p.length === 11) p = "2" + p; else if (p.startsWith("05") && p.length === 10) p = "966" + p.slice(1);
+  return `https://wa.me/${p}?text=${encodeURIComponent(text)}`;
+}
+function viewCollect() {
+  const B = balances(), L = lastMoves(), rate = sarRate();
+  $("#view").innerHTML = `<h1>التحصيل — اللي عليهم فلوس</h1>
+  <div class="card row"><input id="q" style="flex:1;min-width:200px" placeholder="بحث بالاسم أو الموبايل…" value="${esc(colF.q)}">
+  <div><label>بدون حركة من</label><select id="d" style="width:auto"><option value="0">أي مدة</option><option value="7">أكتر من 7 أيام</option><option value="15">أكتر من 15 يوم</option><option value="30">أكتر من 30 يوم</option><option value="90">أكتر من 3 شهور</option></select></div></div><div id="res"></div>`;
+  $("#d").value = colF.d;
+  const run = () => {
+    colF = { q: $("#q").value.trim(), d: +$("#d").value }; const q = colF.q.toLowerCase();
+    const list = S.accounts.filter(a => isPerson(a.kind) && ((B[a.id]?.EGP || 0) > 0.009 || (B[a.id]?.SAR || 0) > 0.009))
+      .map(a => ({ a, E: Math.max(0, B[a.id]?.EGP || 0), Sr: Math.max(0, B[a.id]?.SAR || 0), last: L[a.id], d: daysSince(L[a.id]) ?? 9999 }))
+      .filter(x => (!colF.d || x.d > colF.d) && (!q || (x.a.name + " " + (x.a.phone || "")).toLowerCase().includes(q)))
+      .sort((x, y) => y.d - x.d || (y.E + y.Sr * rate) - (x.E + x.Sr * rate));
+    const tE = list.reduce((s, x) => s + x.E, 0), tS = list.reduce((s, x) => s + x.Sr, 0);
+    $("#res").innerHTML = `<div class="grid g4"><div class="stat"><span>عدد الحسابات</span><b>${list.length}</b></div><div class="stat"><span>إجمالي المطلوب تحصيله</span><b class="neg">${N(tE)} ج${tS ? `<br><small>${N(tS)} ر</small>` : ""}</b></div></div><br>
+    ${list.length ? `<div class="tw"><table><tr><th>الاسم</th><th>الموبايل</th><th>عليه جنيه</th><th>عليه ريال</th><th>آخر حركة</th><th>من كام يوم</th><th></th></tr>
+    ${list.map(x => { const msg = `أهلاً ${x.a.name.split(/[\s+\d]/)[0] || ""}، تذكير من النسيم - إبتاح ترافيل: المتبقي على حضرتك ${x.E ? fmt(x.E) + " جنيه" : ""}${x.E && x.Sr ? " و " : ""}${x.Sr ? fmt(x.Sr) + " ريال" : ""}. شكراً لحضرتك.`; const w = waLink(x.a.phone || (x.a.name.match(/(\+?\d[\d\s]{8,})/) || [])[1], msg);
+      return `<tr class="cl" data-a="${x.a.id}"><td><b>${esc(x.a.name)}</b></td><td class="n">${esc(x.a.phone || "")}</td><td>${N(x.E, "neg")}</td><td>${x.Sr ? N(x.Sr, "neg") : ""}</td><td class="n">${esc(x.last || "")}</td><td><span class="tag ${x.d > 30 ? "late" : x.d > 15 ? "open" : "closed"}">${x.d === 9999 ? "—" : x.d + " يوم"}</span></td><td>${w ? `<a class="btn sm" style="background:#25d366" href="${w}" target="_blank" rel="noopener">واتساب</a>` : `<span class="mut" style="font-size:12px">مفيش رقم</span>`}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">مفيش حد عليه فلوس بالفلتر ده</p>`}`;
+    bindRows($("#res")); $$("#res a.btn").forEach(a => a.onclick = e => e.stopPropagation());
+  };
+  $("#q").oninput = run; $("#d").onchange = run; run();
+}
+
+/* ---------- daily cash closing (تقفيل الخزنة) ---------- */
+function viewClose() {
+  const B = balances(), money = S.accounts.filter(a => isMoney(a.kind));
+  const prev = (S.closings || []).find(c => c.id === today());
+  const hist = [...(S.closings || [])].sort((a, b) => b.id.localeCompare(a.id)).slice(0, 30);
+  $("#view").innerHTML = `<h1>تقفيل الخزنة — ${today()}</h1>
+  ${money.length ? `<div class="card"><p class="mut">اعدّ الفلوس الموجودة فعلاً في كل خزنة/بنك/عهدة واكتبها. النظام هيقارنها بالرصيد المحسوب ويطلعلك العجز أو الزيادة.</p>
+  <div class="tw"><table id="ct"><tr><th>الحساب</th><th>المحسوب جنيه</th><th>الفعلي جنيه</th><th>الفرق</th><th>المحسوب ريال</th><th>الفعلي ريال</th><th>الفرق</th></tr>
+  ${money.map(a => { const p = prev?.items?.find(i => i.acc === a.id) || {}; return `<tr data-id="${a.id}"><td><b>${esc(a.name)}</b><br><small class="mut">${KINDS[a.kind]}</small></td><td>${N(B[a.id]?.EGP || 0)}</td><td><input class="aE" inputmode="decimal" value="${p.actE ?? ""}" placeholder="${fmt(B[a.id]?.EGP || 0)}"></td><td class="dE"></td><td>${N(B[a.id]?.SAR || 0)}</td><td><input class="aS" inputmode="decimal" value="${p.actS ?? ""}" placeholder="${fmt(B[a.id]?.SAR || 0)}"></td><td class="dS"></td></tr>`; }).join("")}
+  <tr><th>الإجمالي</th><th id="tsE"></th><th id="taE"></th><th id="tdE"></th><th id="tsS"></th><th id="taS"></th><th id="tdS"></th></tr></table></div><br>
+  <label>ملاحظات</label><input id="cn" value="${esc(prev?.note || "")}"><br><br><button class="btn" id="cs">حفظ التقفيل</button> <span class="mut">${prev ? "اتعمل تقفيل النهارده بواسطة " + esc(prev.by || "") + " — الحفظ هيحدثه" : ""}</span></div>`
+    : `<div class="card"><p>مفيش حسابات خزنة أو بنك أو عهدة لسه. روح "الحسابات" وحدد الحسابات دي وغيّر نوعها.</p></div>`}
+  <div class="card"><h2>آخر التقفيلات</h2>${hist.length ? `<table><tr><th>اليوم</th><th>المحسوب ج</th><th>الفعلي ج</th><th>الفرق ج</th><th>الفرق ر</th><th>بواسطة</th><th>ملاحظات</th></tr>${hist.map(c => `<tr><td class="n">${esc(c.id)}</td><td>${N(c.sysE)}</td><td>${N(c.actE)}</td><td>${N(c.diffE, c.diffE < 0 ? "neg" : c.diffE > 0 ? "pos" : "")}</td><td>${N(c.diffS, c.diffS < 0 ? "neg" : c.diffS > 0 ? "pos" : "")}</td><td>${esc((c.by || "").split("@")[0])}</td><td>${esc(c.note || "")}</td></tr>`).join("")}</table>` : `<p class="mut">لسه مفيش تقفيلات</p>`}</div>`;
+  if (!money.length) return;
+  const calc = () => {
+    const T = { sE: 0, aE: 0, sS: 0, aS: 0 }, items = [];
+    $$("#ct tr[data-id]").forEach(r => {
+      const id = r.dataset.id, sE = B[id]?.EGP || 0, sS = B[id]?.SAR || 0;
+      const vE = r.querySelector(".aE").value.trim(), vS = r.querySelector(".aS").value.trim();
+      const aE = vE === "" ? sE : num(vE), aS = vS === "" ? sS : num(vS), dE = r2(aE - sE), dS = r2(aS - sS);
+      r.querySelector(".dE").innerHTML = vE === "" ? "" : N(dE, dE < 0 ? "neg" : dE > 0 ? "pos" : "");
+      r.querySelector(".dS").innerHTML = vS === "" ? "" : N(dS, dS < 0 ? "neg" : dS > 0 ? "pos" : "");
+      T.sE += sE; T.aE += aE; T.sS += sS; T.aS += aS;
+      items.push({ acc: id, name: accName(id), sysE: r2(sE), sysS: r2(sS), actE: r2(aE), actS: r2(aS), diffE: dE, diffS: dS });
+    });
+    $("#tsE").innerHTML = N(T.sE); $("#taE").innerHTML = N(T.aE); $("#tdE").innerHTML = N(T.aE - T.sE, T.aE < T.sE ? "neg" : "pos");
+    $("#tsS").innerHTML = N(T.sS); $("#taS").innerHTML = N(T.aS); $("#tdS").innerHTML = N(T.aS - T.sS, T.aS < T.sS ? "neg" : "pos");
+    return { items, sysE: r2(T.sE), actE: r2(T.aE), diffE: r2(T.aE - T.sE), sysS: r2(T.sS), actS: r2(T.aS), diffS: r2(T.aS - T.sS) };
+  };
+  $("#ct").addEventListener("input", calc); calc();
+  $("#cs").onclick = async () => {
+    const d = { ...calc(), note: $("#cn").value.trim(), by: S.email, at: Date.now() };
+    try { await api.commit([{ col: "closings", id: today(), data: d }]); toast(d.diffE || d.diffS ? `اتحفظ — في فرق ${fmt(d.diffE)} ج ${d.diffS ? "و " + fmt(d.diffS) + " ر" : ""}` : "اتحفظ — الخزنة مظبوطة ✅"); setTimeout(viewClose, 300); }
+    catch (e) { toast(e.message); }
+  };
+}
+
+/* ---------- reports ---------- */
+let repTab = "month";
+function viewReports() {
+  const tabs = [["month", "ملخص الشهر"], ["year", "آخر 12 شهر"], ["top", "أكبر العملاء"], ["past", "المركز المالي السابق"], ["range", "فترة مخصصة"]];
+  $("#view").innerHTML = `<h1>التقارير</h1><div class="tabs" id="rt">${tabs.map(([k, t]) => `<button data-k="${k}" class="${repTab === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="rb"></div>`;
+  $("#rt").onclick = e => { const b = e.target.closest("button"); if (!b) return; repTab = b.dataset.k; viewReports(); };
+  const el = $("#rb");
+  if (repTab === "month") repMonth(el); else if (repTab === "year") repYear(el); else if (repTab === "top") repTop(el); else if (repTab === "past") repPast(el); else rangeReport(el);
+}
+let repM = null;
+function repMonth(el) {
+  repM = repM || monthOf(today());
+  const E = entries(), c = monthFigures(repM, E), p = monthFigures(prevMonth(repM), E);
+  const ops = S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === repM);
+  const byT = Object.keys(TYPES).map(k => { const a = ops.filter(o => o.type === k); return [k, a.length, r2(a.reduce((s, o) => s + (o.calc?.saleE || 0), 0)), r2(a.reduce((s, o) => s + (o.calc?.net || 0), 0))]; }).filter(r => r[1]).sort((a, b) => b[3] - a[3]);
+  const expAcc = S.accounts.filter(a => a.kind === "expense"), rate = sarRate();
+  const expBy = expAcc.map(a => [a, r2(E.filter(e => e.acc === a.id && monthOf(e.date) === repM && e.kind !== "cost").reduce((s, e) => s + (e.cur === "SAR" ? e.amt * rate : e.amt), 0))]).filter(x => x[1]);
+  const row = (t, a, b, cls = "") => `<tr><td>${t}</td><td class="${cls}">${N(a)}</td><td class="mut">${N(b)}</td><td>${pct(a, b)}</td></tr>`;
+  el.innerHTML = `<div class="card row"><label style="margin:0">الشهر</label><input type="month" id="mm" value="${repM}" style="width:auto"><span class="mut">مقارنة بـ ${monthName(p.m)}</span></div>
+  <div class="grid g2"><div class="card"><h2>${monthName(repM)}</h2><table><tr><th></th><th>الشهر ده</th><th>الشهر اللي قبله</th><th>التغير</th></tr>
+   ${row("عدد العمليات المقفولة", c.n, p.n)}${row("البيع", c.sale, p.sale)}${row("التكلفة", c.cost, p.cost)}${row("الربح قبل العمولات", c.profit, p.profit)}${row("العمولات", c.comm, p.comm)}${row("صافي ربح العمليات", c.net, p.net, "pos")}${row("المصاريف", c.exp, p.exp, "neg")}
+   <tr style="font-weight:800;font-size:16px"><td>الربح النهائي</td><td class="${c.final < 0 ? "neg" : "pos"}">${N(c.final)}</td><td class="mut">${N(p.final)}</td><td>${pct(c.final, p.final)}</td></tr></table></div>
+   <div><div class="card"><h2>الربح حسب نوع الشغل</h2>${byT.length ? `<table><tr><th>النوع</th><th>العدد</th><th>البيع</th><th>صافي الربح</th><th>النسبة</th></tr>${byT.map(r => `<tr><td>${TYPES[r[0]]}</td><td>${r[1]}</td><td>${N(r[2])}</td><td>${N(r[3])}</td><td>${c.net ? Math.round(r[3] / c.net * 100) + "%" : ""}</td></tr>`).join("")}</table>` : `<p class="mut">مفيش عمليات مقفولة</p>`}</div>
+   <div class="card"><h2>المصاريف</h2>${expBy.length ? `<table>${expBy.map(([a, v]) => `<tr><td>${esc(a.name)}</td><td>${N(v)}</td></tr>`).join("")}</table>` : `<p class="mut">مفيش مصاريف متسجلة الشهر ده. المصاريف بتتحسب من التحويلات لحسابات نوعها "مصروفات".</p>`}</div></div></div>`;
+  $("#mm").onchange = e => { repM = e.target.value || monthOf(today()); repMonth(el); };
+}
+function repYear(el) {
+  const E = entries(), months = []; let m = monthOf(today());
+  for (let i = 0; i < 12; i++) { months.unshift(monthFigures(m, E)); m = prevMonth(m); }
+  const W = 720, H = 240, pad = 30, bw = (W - pad * 2) / 12;
+  const pM = Math.max(0, ...months.map(x => x.final)), nM = Math.max(0, ...months.map(x => -x.final)), top = 22, bot = H - pad - 4;
+  const sc = (bot - top) / Math.max(1, pM + nM), y0 = top + pM * sc;
+  const kf = v => Math.abs(v) >= 1000 ? Math.round(v / 1000) + "k" : Math.round(v);
+  const bars = months.map((x, i) => { const h = Math.abs(x.final) * sc, y = x.final >= 0 ? y0 - h : y0; const xx = pad + i * bw + bw * .18;
+    return `<rect x="${xx}" y="${y}" width="${bw * .64}" height="${Math.max(1, h)}" rx="3" fill="${x.final >= 0 ? "var(--b2)" : "var(--bad)"}"><title>${monthName(x.m)}: ${fmt(x.final)} ج</title></rect>
+    <text x="${xx + bw * .32}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--mut)">${x.m.slice(5)}/${x.m.slice(2, 4)}</text>${x.final ? `<text x="${xx + bw * .32}" y="${x.final >= 0 ? y - 4 : y + h + 12}" text-anchor="middle" font-size="10" fill="var(--tx)">${kf(x.final)}</text>` : ""}`; }).join("");
+  const T = months.reduce((s, x) => ({ sale: s.sale + x.sale, net: s.net + x.net, exp: s.exp + x.exp, final: s.final + x.final, n: s.n + x.n }), { sale: 0, net: 0, exp: 0, final: 0, n: 0 });
+  el.innerHTML = `<div class="grid g4"><div class="stat"><span>بيع آخر 12 شهر</span><b>${N(T.sale)} ج</b></div><div class="stat"><span>صافي ربح العمليات</span><b class="pos">${N(T.net)} ج</b></div><div class="stat"><span>المصاريف</span><b class="neg">${N(T.exp)} ج</b></div><div class="stat"><span>الربح النهائي</span><b>${N(T.final)} ج</b></div></div><br>
+  <div class="card"><h2>الربح النهائي شهر بشهر (بعد العمولات والمصاريف)</h2><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr"><line x1="${pad}" x2="${W - pad}" y1="${y0}" y2="${y0}" stroke="var(--line)"/>${bars}</svg>
+  <p class="mut" style="font-size:12px">الشهور اللي قبل بداية النظام هتبان صفر لأن الحركات القديمة مش متدخلة.</p></div>
+  <div class="card tw"><table><tr><th>الشهر</th><th>العمليات</th><th>البيع</th><th>صافي ربح العمليات</th><th>المصاريف</th><th>الربح النهائي</th></tr>${[...months].reverse().map(x => `<tr><td>${monthName(x.m)}</td><td>${x.n}</td><td>${N(x.sale)}</td><td>${N(x.net)}</td><td>${N(x.exp)}</td><td><b class="${x.final < 0 ? "neg" : "pos"}">${N(x.final)}</b></td></tr>`).join("")}</table></div>`;
+}
+let topF = null;
+function repTop(el) {
+  topF = topF || { from: monthOf(today()).slice(0, 4) + "-01-01", to: today() };
+  const B = balances(), rate = sarRate();
+  el.innerHTML = `<div class="card row"><div><label>من</label><input type="date" id="tf1" value="${topF.from}"></div><div><label>إلى</label><input type="date" id="tf2" value="${topF.to}"></div></div><div id="tr"></div>`;
+  const run = () => {
+    topF = { from: $("#tf1").value, to: $("#tf2").value };
+    const C = {};
+    S.ops.filter(o => o.date >= topF.from && o.date <= topF.to).forEach(o => { const c = C[o.customer] = C[o.customer] || { n: 0, sale: 0, net: 0 }; c.n++; c.sale += o.calc?.saleE || 0; c.net += o.calc?.net || 0; });
+    const arr = Object.entries(C);
+    const tbl = (rows, cols) => rows.length ? `<table><tr><th>#</th><th>الاسم</th>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr>${rows.map(([id, v], i) => `<tr class="cl" data-a="${id}"><td>${i + 1}</td><td>${esc(accName(id))}</td>${cols.map(c => `<td>${c[1](v)}</td>`).join("")}</tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`;
+    const owe = S.accounts.filter(a => isPerson(a.kind)).map(a => [a.id, toE({ EGP: Math.max(0, B[a.id]?.EGP || 0), SAR: Math.max(0, B[a.id]?.SAR || 0) }, rate)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const owed = S.accounts.filter(a => isPerson(a.kind)).map(a => [a.id, toE({ EGP: Math.max(0, -(B[a.id]?.EGP || 0)), SAR: Math.max(0, -(B[a.id]?.SAR || 0)) }, rate)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    $("#tr").innerHTML = `<div class="grid g2">
+     <div class="card"><h2>أكبر 10 عملاء في البيع</h2>${tbl(arr.sort((a, b) => b[1].sale - a[1].sale).slice(0, 10), [["عمليات", v => v.n], ["البيع ج", v => N(v.sale)]])}</div>
+     <div class="card"><h2>أكبر 10 عملاء في الربح</h2>${tbl(arr.sort((a, b) => b[1].net - a[1].net).slice(0, 10), [["عمليات", v => v.n], ["صافي الربح ج", v => N(v.net)]])}</div>
+     <div class="card"><h2>أكبر 10 عليهم فلوس (دلوقتي)</h2>${tbl(owe, [["عليه بالجنيه", v => N(v, "neg")]])}</div>
+     <div class="card"><h2>أكبر 10 ليهم فلوس عندنا (دلوقتي)</h2>${tbl(owed, [["ليه بالجنيه", v => N(v, "pos")]])}</div></div>`;
+    bindRows($("#tr"));
+  };
+  $("#tf1").onchange = run; $("#tf2").onchange = run; run();
+}
+async function repPast(el) {
+  el.innerHTML = `<p class="mut">جاري التحميل…</p>`;
+  let snaps = [];
+  try { snaps = (await api.list("snapshots")).sort((a, b) => a.id.localeCompare(b.id)); } catch (e) { el.innerHTML = `<p class="warn">تعذر التحميل: ${esc(e.message)}</p>`; return; }
+  if (!snaps.length) { el.innerHTML = `<div class="card"><p>النظام بيحفظ صورة من المركز المالي كل يوم بيتفتح فيه. أول صورة هتتحفظ النهارده، وبعد كام يوم هتقدر تقارن.</p></div>`; return; }
+  const last = snaps[snaps.length - 1];
+  const W = 720, H = 200, pad = 30, vals = snaps.map(s => s.netE || 0), mx = Math.max(...vals), mn = Math.min(...vals), rg = (mx - mn) || 1;
+  const pts = snaps.map((s, i) => `${pad + (snaps.length === 1 ? (W - 2 * pad) / 2 : i * (W - 2 * pad) / (snaps.length - 1))},${H - pad - ((s.netE || 0) - mn) / rg * (H - 2 * pad)}`).join(" ");
+  el.innerHTML = `<div class="card row"><label style="margin:0">قارن النهارده بيوم</label><select id="sd" style="width:auto">${snaps.map(s => `<option value="${s.id}">${s.id}</option>`).join("")}</select></div><div id="cmp"></div>
+  <div class="card"><h2>صافي وضع الشركة يوم بيوم (بالجنيه)</h2><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr"><polyline points="${pts}" fill="none" stroke="var(--b2)" stroke-width="2.5"/>${snaps.map((s, i) => { const [x, y] = pts.split(" ")[i].split(","); return `<circle cx="${x}" cy="${y}" r="3.5" fill="var(--b)"><title>${s.id}: ${fmt(s.netE)} ج</title></circle>`; }).join("")}
+   <text x="${pad}" y="${H - 8}" font-size="11" fill="var(--mut)">${snaps[0].id}</text><text x="${W - pad}" y="${H - 8}" font-size="11" text-anchor="end" fill="var(--mut)">${last.id}</text></svg></div>`;
+  const show = () => {
+    const a = snaps.find(s => s.id === $("#sd").value), b = last;
+    const r = (t, f) => { const x = toE(a[f] || {}, a.rate), y = toE(b[f] || {}, b.rate); return `<tr><td>${t}</td><td>${N(x)}</td><td>${N(y)}</td><td class="${y - x < 0 ? "neg" : "pos"}">${N(y - x)}</td></tr>`; };
+    $("#cmp").innerHTML = `<div class="card"><table><tr><th>بالجنيه</th><th>${esc(a.id)}</th><th>${esc(b.id)} (آخر صورة)</th><th>الفرق</th></tr>${r("فلوس الشركة", "cash")}${r("لينا عند الناس", "in")}${r("علينا للناس", "out")}${r("صافي الوضع", "net")}</table></div>`;
+  };
+  $("#sd").value = snaps[Math.max(0, snaps.length - 8)].id; $("#sd").onchange = show; show();
+}
+
 function viewAcc(id) {
   const a = acc(id); if (!a) { $("#view").innerHTML = `<p>الحساب غير موجود</p>`; return; }
   const E = entries().filter(e => e.acc === id).sort((x, y) => (x.date || "").localeCompare(y.date || "") || (x.ref || "").localeCompare(y.ref || ""));
@@ -786,9 +1023,9 @@ function viewTransfers() {
 
 /* ---------- reports ---------- */
 let repF = null;
-function viewReports() {
-  const d = new Date(); repF = repF || { from: today().slice(0, 8) + "01", to: today() };
-  $("#view").innerHTML = `<h1>التقارير</h1><div class="card row"><div><label>من</label><input type="date" id="fr" value="${repF.from}"></div><div><label>إلى</label><input type="date" id="to" value="${repF.to}"></div><span class="sp"></span><button class="btn g" id="csv">تحميل Excel (CSV)</button></div><div id="res"></div>`;
+function rangeReport(el) {
+  repF = repF || { from: today().slice(0, 8) + "01", to: today() };
+  el.innerHTML = `<div class="card row"><div><label>من</label><input type="date" id="fr" value="${repF.from}"></div><div><label>إلى</label><input type="date" id="to" value="${repF.to}"></div><span class="sp"></span><button class="btn g" id="csv">تحميل Excel (CSV)</button></div><div id="res"></div>`;
   let cur = [];
   const run = () => {
     repF = { from: $("#fr").value, to: $("#to").value };
