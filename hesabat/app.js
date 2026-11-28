@@ -789,7 +789,8 @@ function viewAccounts() {
     const bE = a => B[a.id]?.EGP || 0, bS = a => B[a.id]?.SAR || 0, rate = sarRate() || 13;
     const cmp = { new: (a, b) => (L[b.id] || "").localeCompare(L[a.id] || "") || (b.createdAt || 0) - (a.createdAt || 0), egp: (a, b) => Math.abs(bE(b)) - Math.abs(bE(a)), sar: (a, b) => Math.abs(bS(b)) - Math.abs(bS(a)),
       owe: (a, b) => (bE(b) + bS(b) * rate) - (bE(a) + bS(a) * rate), owed: (a, b) => (bE(a) + bS(a) * rate) - (bE(b) + bS(b) * rate), name: (a, b) => a.name.localeCompare(b.name, "ar") }[accF.s] || ((a, b) => a.name.localeCompare(b.name, "ar"));
-    let list = S.accounts.filter(a => (!accF.k || a.kind === accF.k) && (!q || (a.name + " " + (a.phone || "")).toLowerCase().includes(q)));
+    const nq = normAr(accF.q), dq = accF.q.replace(/\D/g, "");
+    let list = S.accounts.filter(a => (!accF.k || a.kind === accF.k) && (!nq || normAr(a.name).includes(nq) || (dq.length >= 3 && (a.phone || "").replace(/\D/g, "").includes(dq))));
     if (accF.s === "sar") list = list.filter(a => Math.abs(bS(a)) > 0.009);
     if (accF.s === "egp") list = list.filter(a => Math.abs(bE(a)) > 0.009);
     if (accF.s === "owe") list = list.filter(a => bE(a) > 0.009 || bS(a) > 0.009);
@@ -1549,7 +1550,7 @@ document.addEventListener("change", e => {
 }, true);
 
 /* ---------- account autocomplete (works on phones, Arabic-insensitive) ---------- */
-const normAr = x => String(x || "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[ًٌٍَُِّْـ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+function normAr(x) { return String(x || "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[ًٌٍَُِّْـ]/g, "").replace(/['’‘`´".,،\-_()]/g, "").replace(/\s+/g, " ").trim().toLowerCase(); }
 function acMatches(text, kinds) {
   const t = normAr(text), digits = String(text || "").replace(/\D/g, "");
   if (!t) return [];
