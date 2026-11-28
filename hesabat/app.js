@@ -142,7 +142,7 @@ function entries() {
 function pushMove(E, p, date, ref, opId, trId) {
   if (!p.from || !p.to) return;
   const a = num(p.amount), toCur = p.toCur || p.cur, toA = p.toCur && p.toCur !== p.cur ? num(p.toAmount) : a;
-  const note = p.note ? ` - ${p.note}` : "";
+  const note = (p.note ? ` - ${p.note}` : "") + (p.toCur && p.toCur !== p.cur && p.xRate ? ` (سعر ${p.xRate})` : "");
   E.push({ acc: p.from, cur: p.cur, amt: -a, date, ref, opId, trId, kind: "pay", text: `تحويل إلى ${accName(p.to)}${note}` });
   E.push({ acc: p.to, cur: toCur, amt: toA, date, ref, opId, trId, kind: "pay", text: `تحويل من ${accName(p.from)}${note}` });
 }
@@ -283,6 +283,23 @@ function bindPickers(root) {
   });
 }
 const pid = i => i?.dataset.id || "";
+
+/* ---------- exchange rate (always جنيه لكل ريال) ---------- */
+function fxCalc(g, src) {
+  const q = n => g.querySelector(`[name=${n}]`);
+  const cur = q("cur").value, to = q("toCur").value, a = num(q("amount").value), rateI = q("xRate"), toI = q("toAmount");
+  const on = to && to !== cur; rateI.disabled = toI.disabled = !on; rateI.closest("div").style.opacity = toI.closest("div").style.opacity = on ? 1 : .45;
+  if (!on) return;
+  const r = num(rateI.value), t = num(toI.value);
+  if (src === "toAmount") { if (a && t) rateI.value = +(cur === "SAR" ? t / a : a / t).toFixed(4); }
+  else if (a && r) toI.value = r2(cur === "SAR" ? a * r : a / r);
+}
+function fxWire(root) {
+  const h = e => { const g = e.target.closest("[data-fx]"); if (g && /^(cur|toCur|amount|xRate|toAmount)$/.test(e.target.name)) fxCalc(g, e.target.name); };
+  root.addEventListener("input", h); root.addEventListener("change", h);
+  $$("[data-fx]", root).forEach(g => fxCalc(g, "init"));
+}
+const fxTxt = p => p.toCur && p.toCur !== p.cur ? ` ← ${fmt(p.toAmount)} ${CUR[p.toCur]}${p.xRate ? ` <small class="mut">(بسعر ${p.xRate})</small>` : ""}` : "";
 
 /* ---------- modals ---------- */
 function modal(html, onReady) {
@@ -489,11 +506,12 @@ function viewOpForm(op) {
     if (k === "sales") return `<div class="ln s" data-k="sales"><div><label>على حساب</label>${pickerHTML("acc", l.acc || pid(Q("customer")) || (Q("customer")?.value ? "new:" + Q("customer").value : ""), "customer,company,supplier")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
     if (k === "costs") return `<div class="ln s" data-k="costs"><div><label>المورد</label>${pickerHTML("acc", l.acc, "supplier,expense,company,customer")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
     if (k === "comms") return `<div class="ln c" data-k="comms"><div><label>لمين</label>${pickerHTML("acc", l.acc, "partner,company,supplier,customer")}</div><div><label>نوع العمولة</label><select name="mode">${Object.entries(MODES).map(([m, t]) => `<option value="${m}" ${(l.mode || "profit") === m ? "selected" : ""}>${t}</option>`).join("")}</select></div><div><label>القيمة (% أو مبلغ)</label><input name="value" inputmode="decimal" value="${l.value ?? ""}"></div>${cur("cur")}<div><label>= بالجنيه</label><input name="calc" disabled></div>${X}</div>`;
-    return `<div class="ln p" data-k="pays"><div><label>من حساب</label>${pickerHTML("from", l.from || pid(Q("customer")) || (Q("customer")?.value ? "new:" + Q("customer").value : ""), "")}</div><div><label>إلى حساب</label>${pickerHTML("to", l.to, "")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div>
-     <div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option>${["EGP", "SAR"].map(c => `<option value="${c}" ${l.toCur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div><div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${l.toAmount || ""}" placeholder="لو عملة مختلفة"></div>${X}</div>`;
+    return `<div class="ln p" data-k="pays" data-fx><div><label>من حساب</label>${pickerHTML("from", l.from || pid(Q("customer")) || (Q("customer")?.value ? "new:" + Q("customer").value : ""), "")}</div><div><label>إلى حساب</label>${pickerHTML("to", l.to, "")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div>
+     <div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option>${["EGP", "SAR"].map(c => `<option value="${c}" ${l.toCur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div><div><label>سعر الريال</label><input name="xRate" inputmode="decimal" value="${l.xRate || ""}" placeholder="جنيه/ريال"></div><div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${l.toAmount || ""}"></div>${X}</div>`;
   };
-  const addLine = (k, l) => { $("#" + k).insertAdjacentHTML("beforeend", lineHTML(k, l)); };
+  const addLine = (k, l) => { $("#" + k).insertAdjacentHTML("beforeend", lineHTML(k, l)); if (k === "pays") fxCalc($("#pays").lastElementChild, "init"); };
   ["sales", "costs", "comms", "pays"].forEach(k => (op[k] || []).forEach(l => addLine(k, l)));
+  fxWire($("#pays"));
   const drawDet = () => { const t = Q("type").value; const old = readDet(); $("#det").innerHTML = DETAILS[t].map(([k, lb, ty]) => `<div><label>${lb}</label><input name="d_${k}" type="${ty || "text"}" value="${esc(old[k] ?? op.details?.[k] ?? "")}"></div>`).join(""); };
   const readDet = () => Object.fromEntries($$("[name^=d_]", fm).map(i => [i.name.slice(2), i.value.trim()]).filter(([, v]) => v));
   drawDet();
@@ -501,7 +519,7 @@ function viewOpForm(op) {
   const read = () => {
     const rows = k => $$(`#${k} .ln`).map(r => {
       const g = n => r.querySelector(`[name=${n}]`);
-      if (k === "pays") return { from: pid(g("from")), to: pid(g("to")), cur: g("cur").value, amount: num(g("amount").value), toCur: g("toCur").value || "", toAmount: num(g("toAmount").value) };
+      if (k === "pays") return { from: pid(g("from")), to: pid(g("to")), cur: g("cur").value, amount: num(g("amount").value), toCur: g("toCur").value || "", toAmount: num(g("toAmount").value), xRate: num(g("xRate").value) };
       if (k === "comms") return { acc: pid(g("acc")), mode: g("mode").value, value: num(g("value").value), cur: g("cur").value };
       return { acc: pid(g("acc")), cur: g("cur").value, amount: num(g("amount").value), note: g("note").value.trim() };
     });
@@ -622,7 +640,7 @@ function viewOp(id) {
    <div class="card"><h2>البيع</h2>${lines(o.sales, "على حساب")}</div>
    <div class="card"><h2>التكلفة</h2>${lines(o.costs, "المورد")}</div>
    <div class="card"><h2>العمولات</h2>${c.comms.length ? `<table><tr><th>لمين</th><th>النوع</th><th>القيمة</th><th>بالجنيه</th></tr>${c.comms.map(cm => `<tr><td>${esc(accName(cm.acc))}</td><td>${MODES[cm.mode]}</td><td>${cm.value}${cm.mode === "fixed" ? " " + CUR[cm.cur] : "%"}</td><td>${N(cm.amountEGP)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
-   <div class="card"><h2>تحويلات العملية</h2>${o.pays?.length ? `<table><tr><th>من</th><th>إلى</th><th>المبلغ</th></tr>${o.pays.map(p => `<tr><td>${esc(accName(p.from))}</td><td>${esc(accName(p.to))}</td><td>${N(p.amount)} ${CUR[p.cur]}${p.toCur && p.toCur !== p.cur ? ` ← ${fmt(p.toAmount)} ${CUR[p.toCur]}` : ""}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
+   <div class="card"><h2>تحويلات العملية</h2>${o.pays?.length ? `<table><tr><th>من</th><th>إلى</th><th>المبلغ</th></tr>${o.pays.map(p => `<tr><td>${esc(accName(p.from))}</td><td>${esc(accName(p.to))}</td><td>${N(p.amount)} ${CUR[p.cur]}${fxTxt(p)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
    <div class="card"><h2>المرفقات</h2><div class="thumbs" id="fs">${(o.files || []).map(f => `<div class="t" data-f="${f.id}">⏳ ${esc(f.name)}</div>`).join("") || `<p class="mut">لا يوجد</p>`}</div></div>
   </div><div><div class="card sum"><h2>الحساب</h2>
    <div><span>إجمالي البيع ج</span>${N(c.saleE)}</div><div><span>إجمالي التكلفة ج</span>${N(c.costE)}</div>
@@ -675,7 +693,7 @@ function printOpReceipt(o) {
 }
 function printTransfer(t) {
   const body = `<table><tr><th>من</th><td>${esc(accName(t.from))}</td></tr><tr><th>إلى</th><td>${esc(accName(t.to))}</td></tr>
-   <tr><th>المبلغ</th><td class="tot">${N(t.amount)} ${CUR[t.cur]}${t.toCur && t.toCur !== t.cur ? ` (يعادل ${fmt(t.toAmount)} ${CUR[t.toCur]})` : ""}</td></tr>${t.note ? `<tr><th>البيان</th><td>${esc(t.note)}</td></tr>` : ""}</table>`;
+   <tr><th>المبلغ</th><td class="tot">${N(t.amount)} ${CUR[t.cur]}${t.toCur && t.toCur !== t.cur ? ` (يعادل ${fmt(t.toAmount)} ${CUR[t.toCur]}${t.xRate ? " بسعر " + t.xRate : ""})` : ""}</td></tr>${t.note ? `<tr><th>البيان</th><td>${esc(t.note)}</td></tr>` : ""}</table>`;
   const k = acc(t.from)?.kind, title = (k === "customer" || k === "company") ? "سند قبض" : (isMoney(k) ? "سند صرف" : "سند تحويل");
   doPrint(receiptShell(title, t.no, t.date, body));
 }
@@ -936,9 +954,9 @@ Return one of:
  "sales":[{"account":"<who pays us, default the customer>","cur":"EGP|SAR","amount":0,"note":""}],
  "costs":[{"account":"<supplier we buy from>","cur":"EGP|SAR","amount":0,"note":""}],
  "comms":[{"account":"<who gets commission>","mode":"profit|sale|fixed","value":0,"cur":"EGP|SAR"}],
- "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0,"toCur":"","toAmount":0}],
+ "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0,"toCur":"","toAmount":0,"xRate":0}],
  "closed":false,"note":"","unclear":"<Arabic note about anything missing or guessed, empty if none>"}
-or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"note":"","unclear":""}
+or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"xRate":0,"note":"","unclear":""}
 Rules: "بعنا/سعر البيع" = sales; "اشترينا/التكلفة/من المورد" = costs; "دفع/حوّل/استلمنا منه" by the customer = pays from customer to the named treasury (default the first cash account in the list). Rate words: "بسعر/المعامل" for SAR: sale rate vs purchase rate; if only one rate is given use it for both. "ليه X%" = commission mode profit unless "من البيع". "خلصت/اتقفلت" = closed true. Omit empty fields and empty arrays.
 Message:
 ${text || "(see image)"}`;
@@ -947,7 +965,7 @@ function applyAI(j) {
   const ref = (name, phone) => { if (!name) return ""; const a = findAcc(name, phone); return a ? a.id : "new:" + String(name).trim(); };
   const cur = c => c === "SAR" ? "SAR" : "EGP";
   if (j.kind === "transfer") {
-    const t = { from: ref(j.from), to: ref(j.to), amount: num(j.amount), cur: cur(j.cur), toCur: j.toCur && j.toCur !== j.cur ? cur(j.toCur) : "", toAmount: num(j.toAmount), date: j.date || today(), note: j.note || "" };
+    const t = { from: ref(j.from), to: ref(j.to), amount: num(j.amount), cur: cur(j.cur), toCur: j.toCur && j.toCur !== j.cur ? cur(j.toCur) : "", toAmount: num(j.toAmount), xRate: num(j.xRate), date: j.date || today(), note: j.note || "" };
     transferModal(t); if (j.unclear) toast(j.unclear); return;
   }
   const custName = j.customer?.name || j.details?.pax || "", custId = ref(custName, j.customer?.phone || j.details?.mobile);
@@ -959,7 +977,7 @@ function applyAI(j) {
     sales: (j.sales || []).map(l => ({ acc: ref(l.account) || custId, cur: cur(l.cur), amount: num(l.amount), note: l.note || "" })),
     costs: (j.costs || []).map(l => ({ acc: ref(l.account), cur: cur(l.cur), amount: num(l.amount), note: l.note || "" })),
     comms: (j.comms || []).map(l => ({ acc: ref(l.account), mode: MODES[l.mode] ? l.mode : "profit", value: num(l.value), cur: cur(l.cur) })),
-    pays: (j.pays || []).map(p => ({ from: ref(p.from) || custId, to: ref(p.to), cur: cur(p.cur), amount: num(p.amount), toCur: p.toCur && p.toCur !== p.cur ? cur(p.toCur) : "", toAmount: num(p.toAmount) })),
+    pays: (j.pays || []).map(p => ({ from: ref(p.from) || custId, to: ref(p.to), cur: cur(p.cur), amount: num(p.amount), toCur: p.toCur && p.toCur !== p.cur ? cur(p.toCur) : "", toAmount: num(p.toAmount), xRate: num(p.xRate) })),
     files: [], note: j.note || "", aiNote: j.unclear || true, aiClosed: !!j.closed
   };
   if (!S.draft.sales.length) S.draft.sales = [{ acc: custId, cur: "EGP" }];
@@ -971,20 +989,21 @@ function applyAI(j) {
 /* ---------- transfers ---------- */
 function transferModal(t = {}) {
   modal(`<h2>${t.id ? "تعديل تحويل " + esc(t.no) : "تحويل بين حسابات"}</h2><div id="dls">${datalists()}</div>
-  <form id="tf" autocomplete="off"><div class="grid g2">
+  <form id="tf" autocomplete="off" data-fx><div class="grid g2">
    <div><label>من حساب *</label>${pickerHTML("from", t.from, "")}</div><div><label>إلى حساب *</label>${pickerHTML("to", t.to, "")}</div>
    <div><label>المبلغ *</label><input name="amount" inputmode="decimal" value="${t.amount || ""}"></div>
    <div><label>العملة</label><select name="cur">${["EGP", "SAR"].map(c => `<option value="${c}" ${t.cur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div>
    <div><label>يوصل بعملة (لو مختلفة)</label><select name="toCur"><option value="">نفس العملة</option>${["EGP", "SAR"].map(c => `<option value="${c}" ${t.toCur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div>
+   <div><label>سعر الريال (جنيه لكل ريال)</label><input name="xRate" inputmode="decimal" value="${t.xRate || ""}"></div>
    <div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${t.toAmount || ""}"></div>
    <div><label>التاريخ</label><input type="date" name="date" value="${t.date || today()}"></div>
    <div><label>بيان</label><input name="note" value="${esc(t.note || "")}"></div>
    <div style="grid-column:1/-1"><label>صورة الإيصال</label><input type="file" name="img" accept="image/*,application/pdf"></div>
   </div><br><div class="row"><button type="button" class="btn" id="sv">حفظ</button><button type="button" class="btn g" id="svp">حفظ وطباعة سند</button><button type="button" class="btn g" id="cx">إلغاء</button></div></form>`, (m, close) => {
-    const f = $("#tf", m); bindPickers(f); $("#cx", m).onclick = close;
+    const f = $("#tf", m); bindPickers(f); fxWire(m); $("#cx", m).onclick = close;
     const save = async print => {
       try { await createPending(f); } catch (e) { return toast("تعذر إنشاء الحساب: " + e.message); }
-      const d = { from: pid(f.from), to: pid(f.to), amount: num(f.amount.value), cur: f.cur.value, toCur: f.toCur.value, toAmount: num(f.toAmount.value), date: f.date.value || today(), note: f.note.value.trim() };
+      const d = { from: pid(f.from), to: pid(f.to), amount: num(f.amount.value), cur: f.cur.value, toCur: f.toCur.value, toAmount: num(f.toAmount.value), xRate: f.toCur.value && f.toCur.value !== f.cur.value ? num(f.xRate.value) : 0, date: f.date.value || today(), note: f.note.value.trim() };
       if (!d.from || !d.to || d.from === d.to) return toast("اكتب حسابين مختلفين");
       if (!d.amount) return toast("اكتب المبلغ");
       if (d.toCur && d.toCur !== d.cur && !d.toAmount) return toast("اكتب المبلغ الواصل");
@@ -1008,7 +1027,7 @@ function viewTransfers() {
     const list = S.transfers.filter(t => !q || [t.no, accName(t.from), accName(t.to), t.note].join(" ").toLowerCase().includes(q)).sort(byNew);
     $("#res").innerHTML = list.length ? `<div class="tw"><table><tr><th>الرقم</th><th>التاريخ</th><th>من</th><th>إلى</th><th>المبلغ</th><th>بيان</th><th></th></tr>
     ${list.map(t => `<tr><td class="n">${esc(t.no)}</td><td class="n">${esc(t.date)}</td><td><a href="#/acc/${t.from}">${esc(accName(t.from))}</a></td><td><a href="#/acc/${t.to}">${esc(accName(t.to))}</a></td>
-    <td>${N(t.amount)} ${CUR[t.cur]}${t.toCur && t.toCur !== t.cur ? ` ← ${fmt(t.toAmount)} ${CUR[t.toCur]}` : ""}</td><td>${esc(t.note || "")}</td>
+    <td>${N(t.amount)} ${CUR[t.cur]}${fxTxt(t)}</td><td>${esc(t.note || "")}</td>
     <td style="white-space:nowrap">${(t.files || []).map(f => `<button class="btn g sm" data-img="${f.id}">📎</button>`).join("")} <button class="btn g sm" data-p="${t.id}">طباعة</button> <button class="btn g sm" data-e="${t.id}">تعديل</button> <button class="btn red sm" data-d="${t.id}">حذف</button></td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد تحويلات</p>`;
   };
   $("#res").onclick = async e => {
