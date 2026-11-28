@@ -436,11 +436,22 @@ function viewHome() {
   $("#rateS").onclick = () => { const v = num($("#rate").value); if (!v) return toast("اكتب سعر الريال"); saveSettings({ sarRate: v }).then(() => { toast("تم حفظ سعر الريال"); viewHome(); }).catch(e => toast(e.message)); };
 }
 const byNew = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.no || "").localeCompare(a.no || "");
+// how much of this operation the customer paid inside it (per currency)
+function payStatus(o) {
+  const due = { EGP: 0, SAR: 0 }, paid = { EGP: 0, SAR: 0 };
+  (o.sales || []).filter(l => l.acc === o.customer).forEach(l => due[l.cur] += num(l.amount));
+  (o.pays || []).filter(p => p.from === o.customer).forEach(p => paid[p.cur] += num(p.amount));
+  const rem = { EGP: r2(due.EGP - paid.EGP), SAR: r2(due.SAR - paid.SAR) };
+  const anyDue = due.EGP || due.SAR, anyPaid = paid.EGP || paid.SAR;
+  const st = !anyDue ? "none" : rem.EGP <= 0.01 && rem.SAR <= 0.01 ? "paid" : anyPaid ? "part" : "unpaid";
+  const txt = st === "paid" ? "مدفوعة ✓" : st === "unpaid" ? "مش مدفوعة" : st === "part" ? `باقي ${[rem.EGP > 0.01 ? fmt(rem.EGP) + " ج" : "", rem.SAR > 0.01 ? fmt(rem.SAR) + " ر" : ""].filter(Boolean).join(" + ")}` : "—";
+  return { due, paid, rem, st, txt, html: `<span class="tag ${st === "paid" ? "closed" : st === "part" ? "open" : st === "unpaid" ? "late" : ""}">${txt}</span>` };
+}
 function opsTable(list) {
   if (!list.length) return `<p class="mut">لا توجد عمليات</p>`;
-  return `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>التفاصيل</th><th>البيع ج</th><th>صافي الربح</th><th>الحالة</th></tr>
+  return `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>التفاصيل</th><th>البيع ج</th><th>صافي الربح</th><th>الدفع</th><th>الحالة</th></tr>
   ${list.map(o => `<tr class="cl" data-o="${o.id}"><td><b class="n">${esc(o.no)}</b></td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td>
-  <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net, o.calc?.net < 0 ? "neg" : "pos")}</td>
+  <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net, o.calc?.net < 0 ? "neg" : "pos")}</td><td>${payStatus(o).html}</td>
   <td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>`;
 }
 function bindRows(root = document) {
@@ -475,7 +486,7 @@ function viewOpForm(op) {
   const isNew = !op;
   if (!op && S.draft) { op = S.draft; S.draft = null; }
   op = op ? structuredClone(op) : { type: "ticket", date: today(), status: "open", details: {}, sales: [{ cur: "EGP" }], costs: [{ cur: "EGP" }], comms: [], pays: [], files: [] };
-  const newFiles = []; let removed = [];
+  const newFiles = op.preFiles ? [...op.preFiles] : []; let removed = []; delete op.preFiles;
   let closedChk = op.status === "closed" || !!op.aiClosed; delete op.aiClosed;
   const v = $("#view");
   v.innerHTML = `<div id="dls">${datalists()}</div>
@@ -539,6 +550,7 @@ function viewOpForm(op) {
      <div class="big"><span>الربح</span>${N(c.profit, c.profit < 0 ? "neg" : "pos")}</div>
      <div><span>العمولات</span>${N(c.commT)}</div>
      <div class="big"><span>صافي الربح</span>${N(c.net, c.net < 0 ? "neg" : "pos")}</div>
+     ${o.customer ? `<div><span>حالة الدفع</span>${payStatus(o).html}</div>` : ""}
      ${o.customer ? `<div><span>العميل دفع في العملية</span><span>${fmt(paid.EGP)} ج${paid.SAR ? " / " + fmt(paid.SAR) + " ر" : ""}</span></div>` : ""}
      ${c.warn.map(w => `<div class="warn">${w}</div>`).join("")}
      <br><label style="display:flex;gap:8px;align-items:center;color:var(--tx)"><input type="checkbox" id="cls" style="width:auto" ${closedChk ? "checked" : ""}> العملية خلصت (اقفلها ونزل الربح)</label><br>
@@ -648,6 +660,10 @@ function viewOp(id) {
    <div><span>إجمالي البيع ج</span>${N(c.saleE)}</div><div><span>إجمالي التكلفة ج</span>${N(c.costE)}</div>
    <div class="big"><span>الربح</span>${N(c.profit, c.profit < 0 ? "neg" : "pos")}</div><div><span>العمولات</span>${N(c.commT)}</div>
    <div class="big"><span>صافي الربح</span>${N(c.net, c.net < 0 ? "neg" : "pos")}</div>
+   ${(() => { const ps = payStatus(o), cb = balances()[o.customer] || {}; return `<div><span>دفع العملية</span>${ps.html}</div>
+   <div><span>رصيد العميل الكلي</span><span>${balTxt(cb.EGP || 0, acc(o.customer)?.kind)}${cb.SAR ? " · " + balTxt(cb.SAR, acc(o.customer)?.kind) : ""}</span></div>
+   ${o.status !== "closed" && ps.st === "paid" ? `<p class="warn">العميل دفع تمن العملية كامل — لو الخدمة خلصت دوس "قفل العملية".</p>` : ""}
+   ${o.status === "closed" && (ps.st === "part" || ps.st === "unpaid") && ((cb.EGP || 0) > 0 || (cb.SAR || 0) > 0) ? `<p class="warn">العملية مقفولة ولسه على العميل فلوس (${ps.txt}).</p>` : ""}`; })()}
    <p class="mut" style="font-size:12px">${o.status === "closed" ? "الربح والعمولات نزلت في الحسابات" : "الربح متوقع — هينزل لما تقفل العملية"}</p>
    <p class="mut" style="font-size:12px">أنشأها ${esc(o.createdBy || "")}${o.updatedBy && o.updatedBy !== o.createdBy ? " · عدلها " + esc(o.updatedBy) : ""}</p></div></div></div>`;
   $("#pr").onclick = () => printOpReceipt(o);
@@ -924,19 +940,23 @@ function aiModal() {
   «تذكرة القاهرة جدة لمحمد أحمد 01012345678 PNR KX7P2Q، بعناها 950 ريال بسعر 13.4، اشتريناها من مصر للطيران بـ 11800 جنيه، أحمد ليه 10% من الربح، ودفع 5000 كاش»<br>
   «حوّل 20000 من البنك لوكيل التأشيرات»</p>
   <textarea id="aiT" rows="6" placeholder="اكتب هنا…"></textarea><br><br>
-  <label>صورة (اختياري)</label><input type="file" id="aiF" accept="image/*,application/pdf"><br><br>
+  <label>صور / مستندات (اختياري — تقدر تختار أكتر من ملف)</label><input type="file" id="aiF" accept="image/*,application/pdf" multiple><div id="aiL" class="mut" style="font-size:13px;margin-top:4px"></div><br>
   <div class="row"><button class="btn" id="aiGo">املأ البيانات</button><button class="btn g" id="aiX">إلغاء</button><span id="aiS" class="mut"></span></div>`, (m, close) => {
     $("#aiX", m).onclick = close; $("#aiT", m).focus();
+    $("#aiF", m).onchange = e => { $("#aiL", m).textContent = [...e.target.files].map(f => "📎 " + f.name).join("  "); };
     $("#aiGo", m).onclick = async () => {
-      const text = $("#aiT", m).value.trim(), file = $("#aiF", m).files[0];
-      if (!text && !file) return toast("اكتب العملية أو ارفع صورة");
+      const text = $("#aiT", m).value.trim(), files = [...$("#aiF", m).files];
+      if (!text && !files.length) return toast("اكتب العملية أو ارفع صورة");
+      if (files.length > 10) return toast("أقصى حاجة 10 ملفات مرة واحدة");
       $("#aiGo", m).disabled = true; $("#aiS", m).textContent = "⏳ جاري القراءة…";
       try {
         const parts = [{ text: aiPrompt(text) }];
-        if (file) { const d = await compress(file); parts.push({ inlineData: { mimeType: d.slice(5, d.indexOf(";")), data: d.split(",")[1] } }); }
+        const att = [];
+        for (const file of files) { const d = await compress(file); att.push({ name: file.name, data: d }); parts.push({ inlineData: { mimeType: d.slice(5, d.indexOf(";")), data: d.split(",")[1] } }); }
+        if (att.length > 1) parts[0].text += `\n(${att.length} attached files belong to the SAME operation/transfer: combine them — e.g. several receipts are several payments, add them all.)`;
         const raw = await api.ai(parts);
         const j = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim());
-        close(); applyAI(j);
+        close(); applyAI(j, att);
       } catch (e) { $("#aiS", m).textContent = "❌ " + (e.message || "فشل"); $("#aiGo", m).disabled = false; }
     };
   });
@@ -959,16 +979,16 @@ Return one of:
  "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0,"toCur":"","toAmount":0,"xRate":0}],
  "closed":false,"note":"","unclear":"<Arabic note about anything missing or guessed, empty if none>"}
 or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"xRate":0,"note":"","unclear":""}
-Rules: "بعنا/سعر البيع" = sales; "اشترينا/التكلفة/من المورد" = costs; "دفع/حوّل/استلمنا منه" by the customer = pays from customer to the named treasury (default the first cash account in the list). Rate words: "بسعر/المعامل" for SAR: sale rate vs purchase rate; if only one rate is given use it for both. "ليه X%" = commission mode profit unless "من البيع". "خلصت/اتقفلت" = closed true. Omit empty fields and empty arrays.
+Rules: "بعنا/سعر البيع" = sales; "اشترينا/التكلفة/من المورد" = costs; "دفع/حوّل/استلمنا منه" by the customer = pays from customer to the named treasury (default the first cash account in the list). Rate words: "بسعر/المعامل" for SAR: sale rate vs purchase rate; if only one rate is given use it for both. "ليه X%" = commission mode profit unless "من البيع". "closed" is true ONLY if the message says the service is finished/delivered (خلصت، اتسلمت، طلعت، اتقفلت، سافر) — being paid alone does NOT mean closed. Omit empty fields and empty arrays.
 Message:
 ${text || "(see image)"}`;
 }
-function applyAI(j) {
+function applyAI(j, att = []) {
   const ref = (name, phone) => { if (!name) return ""; const a = findAcc(name, phone); return a ? a.id : "new:" + String(name).trim(); };
   const cur = c => c === "SAR" ? "SAR" : "EGP";
   if (j.kind === "transfer") {
     const t = { from: ref(j.from), to: ref(j.to), amount: num(j.amount), cur: cur(j.cur), toCur: j.toCur && j.toCur !== j.cur ? cur(j.toCur) : "", toAmount: num(j.toAmount), xRate: num(j.xRate), date: j.date || today(), note: j.note || "" };
-    transferModal(t); if (j.unclear) toast(j.unclear); return;
+    t.preFiles = att; transferModal(t); if (j.unclear) toast(j.unclear); return;
   }
   const custName = j.customer?.name || j.details?.pax || "", custId = ref(custName, j.customer?.phone || j.details?.mobile);
   const det = {}; Object.entries(j.details || {}).forEach(([k, v]) => { if (v) det[k] = String(v); });
@@ -980,7 +1000,7 @@ function applyAI(j) {
     costs: (j.costs || []).map(l => ({ acc: ref(l.account), cur: cur(l.cur), amount: num(l.amount), note: l.note || "" })),
     comms: (j.comms || []).map(l => ({ acc: ref(l.account), mode: MODES[l.mode] ? l.mode : "profit", value: num(l.value), cur: cur(l.cur) })),
     pays: (j.pays || []).map(p => ({ from: ref(p.from) || custId, to: ref(p.to), cur: cur(p.cur), amount: num(p.amount), toCur: p.toCur && p.toCur !== p.cur ? cur(p.toCur) : "", toAmount: num(p.toAmount), xRate: num(p.xRate) })),
-    files: [], note: j.note || "", aiNote: j.unclear || true, aiClosed: !!j.closed
+    files: [], note: j.note || "", aiNote: j.unclear || true, aiClosed: !!j.closed, preFiles: att
   };
   if (!S.draft.sales.length) S.draft.sales = [{ acc: custId, cur: "EGP" }];
   if (!S.draft.costs.length) S.draft.costs = [{ cur: "EGP" }];
@@ -1000,7 +1020,7 @@ function transferModal(t = {}) {
    <div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${t.toAmount || ""}"></div>
    <div><label>التاريخ</label><input type="date" name="date" value="${t.date || today()}"></div>
    <div><label>بيان</label><input name="note" value="${esc(t.note || "")}"></div>
-   <div style="grid-column:1/-1"><label>صورة الإيصال</label><input type="file" name="img" accept="image/*,application/pdf"></div>
+   <div style="grid-column:1/-1"><label>صور الإيصالات (تقدر تختار أكتر من صورة)</label><input type="file" name="img" accept="image/*,application/pdf" multiple>${t.preFiles?.length ? `<div class="mut" style="font-size:13px">📎 ${t.preFiles.length} ملف من الإدخال بالكلام هيتحفظوا مع التحويل</div>` : ""}</div>
   </div><br><div class="row"><button type="button" class="btn" id="sv">حفظ</button><button type="button" class="btn g" id="svp">حفظ وطباعة سند</button><button type="button" class="btn g" id="cx">إلغاء</button></div></form>`, (m, close) => {
     const f = $("#tf", m); bindPickers(f); fxWire(m); $("#cx", m).onclick = close;
     const save = async print => {
@@ -1012,8 +1032,9 @@ function transferModal(t = {}) {
       try {
         const id = t.id || api.newId("transfers"); const W = [];
         d.no = t.no || await api.nextNo("tr"); d.files = t.files || [];
-        if (f.img.files[0]) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(f.img.files[0]), name: f.img.files[0].name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: f.img.files[0].name }); }
-        d.createdAt = t.createdAt || Date.now(); d.by = S.email;
+        const add = [...(t.preFiles || [])]; for (const fl of f.img.files) add.push({ name: fl.name, data: await compress(fl) });
+        for (const x of add) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: x.data, name: x.name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: x.name }); }
+        delete t.preFiles; d.createdAt = t.createdAt || Date.now(); d.by = S.email;
         W.unshift({ col: "transfers", id, data: d }); await api.commit(W);
         toast("تم حفظ التحويل " + d.no); close(); if (print) printTransfer({ id, ...d });
       } catch (e) { toast("لم يتم الحفظ: " + e.message); }
@@ -1154,7 +1175,7 @@ function viewMobile() {
    <div class="m2" id="rates" style="display:none"><div><label>سعر الريال للبيع</label><input name="saleRate" inputmode="decimal"></div><div><label>سعر الريال للشراء</label><input name="buyRate" inputmode="decimal"></div></div>
    <h3>الدفع <small class="mut">(اختياري)</small></h3><div class="m2"><div><label>العميل دفع</label><input name="paid" inputmode="decimal"></div><div><label>العملة</label>${cur("paidCur")}</div></div>
    <label>الفلوس دخلت فين</label>${pickerHTML("payTo", "", "", "الخزنة / انستا / البنك…")}
-   <label>صورة (التذكرة / الإيصال)</label><input type="file" name="img" accept="image/*" capture="environment">
+   <label>صورة (التذكرة / الإيصال)</label><input type="file" name="img" accept="image/*,application/pdf" multiple>
    <label class="chk"><input type="checkbox" name="closed"> العملية خلصت (اقفلها ونزل الربح)</label>
    <div class="msum" id="ms"></div>
    <button type="button" class="btn big" id="msv">حفظ التذكرة</button></form>`
@@ -1165,7 +1186,7 @@ function viewMobile() {
    <div class="m2"><div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option><option value="EGP">جنيه</option><option value="SAR">ريال</option></select></div><div><label>سعر الريال</label><input name="xRate" inputmode="decimal"></div></div>
    <div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal"></div>
    <label>بيان</label><input name="note">
-   <label>صورة الإيصال</label><input type="file" name="img" accept="image/*" capture="environment">
+   <label>صورة الإيصال</label><input type="file" name="img" accept="image/*,application/pdf" multiple>
    <button type="button" class="btn big" id="msv">حفظ التحويل</button></form>`}
   <div class="card"><h2>اللي دخلته النهارده (${mine.length})</h2>${mine.length ? mine.map(x => x.t === "op"
     ? `<div class="mrow"><b>✈️ ${esc(x.d.no)}</b> ${esc(accName(x.d.customer))} ${esc(x.d.details?.pnr || "")}<span>${fmt(x.d.calc?.saleE)} ج · ربح ${fmt(x.d.calc?.net)}</span></div>`
@@ -1187,8 +1208,7 @@ function viewMobile() {
       $("#msv").disabled = true; $("#msv").textContent = "جاري الحفظ…";
       try {
         const id = api.newId("transfers"), W = []; d.no = await api.nextNo("tr"); d.files = [];
-        const file = q("img").files[0];
-        if (file) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: file.name }); }
+        for (const file of q("img").files) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: file.name }); }
         d.createdAt = Date.now(); d.by = S.email; W.unshift({ col: "transfers", id, data: d });
         await api.commit(W); S.dirty = false; toast("✅ اتحفظ التحويل " + d.no); S.transfers = S.transfers.filter(x => x.id !== id).concat([{ id, ...d }]); viewMobile(); scrollTo(0, 0);
       } catch (e) { toast("لم يتم الحفظ: " + e.message); $("#msv").disabled = false; $("#msv").textContent = "حفظ التحويل"; }
@@ -1227,8 +1247,8 @@ function viewMobile() {
       const id = api.newId("ops"), W = []; o.no = await api.nextNo("op");
       const closed = q("closed").checked; o.status = closed ? "closed" : "open"; o.closedDate = closed ? today() : "";
       o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: c.commT, net: c.net, sale: c.sale, cost: c.cost, comms: c.comms };
-      o.files = []; const file = q("img").files[0];
-      if (file) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, opId: id, ts: Date.now() } }); o.files.push({ id: fid, name: file.name }); }
+      o.files = [];
+      for (const file of q("img").files) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, opId: id, ts: Date.now() } }); o.files.push({ id: fid, name: file.name }); }
       o.commIds = []; o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email; o.via = "mobile";
       W.unshift({ col: "ops", id, data: o }); await api.commit(W);
       S.dirty = false; S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...o }]); toast(`✅ اتحفظت التذكرة ${o.no}`); viewMobile(); scrollTo(0, 0);
