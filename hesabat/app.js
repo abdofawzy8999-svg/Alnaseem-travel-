@@ -422,6 +422,16 @@ async function saveSnapshot() {
 }
 
 /* ---------- home ---------- */
+// columns for home tables according to the currency toggle
+function curCols(E, Sr, cls = "") {
+  const md = posMode(), rate = sarRate() || 13;
+  if (md === "EGP") return `<td>${N(E, cls)}</td>`;
+  if (md === "SAR") return `<td>${N(Sr, cls)}</td>`;
+  return `<td>${E ? N(E, cls) : ""}</td><td>${Sr ? N(Sr, cls) : ""}</td><td><b>${N(E + Sr * rate, cls)}</b></td>`;
+}
+const curHead = () => posMode() === "EGP" ? "<th>جنيه</th>" : posMode() === "SAR" ? "<th>ريال</th>" : "<th>جنيه</th><th>ريال</th><th>الإجمالي بالجنيه</th>";
+const curKeep = (E, Sr) => posMode() === "EGP" ? Math.abs(E) > 0.009 : posMode() === "SAR" ? Math.abs(Sr) > 0.009 : true;
+const curVal = (E, Sr) => posMode() === "EGP" ? E : posMode() === "SAR" ? Sr : E + Sr * (sarRate() || 13);
 function posMode() { if (S.posMode) return S.posMode; try { return localStorage.getItem("posMode") || "all"; } catch (e) { return "all"; } }
 function viewHome() {
   const B = balances(), L = lastMoves(), m = monthOf(today()), E = entries();
@@ -457,15 +467,15 @@ function viewHome() {
     <div class="stat"><span>عمليات مفتوحة (${open.length}) - ربح متوقع</span><b style="color:#a35d00">${N(sumF(open, "net"))} ج</b></div>
    </div></div>
   <div class="grid g2">
-   <div class="card"><h2>الخزن والبنوك والعهد</h2>${money.length ? `<table><tr><th>الحساب</th><th>النوع</th><th>جنيه</th><th>ريال</th></tr>${money.map(a => `<tr class="cl" data-a="${a.id}"><td>${esc(a.name)}</td><td class="mut">${KINDS[a.kind]}</td><td>${N(bal(a.id, "EGP"))}</td><td>${N(bal(a.id, "SAR"))}</td></tr>`).join("")}<tr><th colspan="2">الإجمالي</th><th>${N(P.cash.EGP)}</th><th>${N(P.cash.SAR)}</th></tr></table>` : `<p class="mut">لسه مفيش حسابات خزنة أو بنك أو عهدة — حددها من صفحة الحسابات (تغيير النوع)</p>`}</div>
+   <div class="card"><h2>الخزن والبنوك والعهد</h2>${money.length ? `<table><tr><th>الحساب</th><th>النوع</th>${curHead()}</tr>${money.filter(a => curKeep(bal(a.id, "EGP"), bal(a.id, "SAR"))).sort((a, b) => curVal(bal(b.id, "EGP"), bal(b.id, "SAR")) - curVal(bal(a.id, "EGP"), bal(a.id, "SAR"))).map(a => `<tr class="cl" data-a="${a.id}"><td>${esc(a.name)}</td><td class="mut">${KINDS[a.kind]}</td>${curCols(bal(a.id, "EGP"), bal(a.id, "SAR"))}</tr>`).join("")}<tr><th colspan="2">الإجمالي</th>${curCols(P.cash.EGP, P.cash.SAR).replace(/td>/g, "th>")}</tr></table>` : `<p class="mut">لسه مفيش حسابات خزنة أو بنك أو عهدة — حددها من صفحة الحسابات (تغيير النوع)</p>`}</div>
    <div class="card"><h2>عمليات مفتوحة</h2>${opsTable(open.slice(0, 8))}</div>
   </div>
   <div class="grid g2">${["in", "out"].map(side => {
     const sg = side === "in" ? 1 : -1, part = (v) => Math.max(0, sg * v);
-    const L = S.accounts.filter(a => isPerson(a.kind)).map(a => ({ a, E: part(bal(a.id, "EGP")), Sr: part(bal(a.id, "SAR")) })).filter(x => x.E > 0.009 || x.Sr > 0.009)
-      .sort((x, y) => (y.E + y.Sr * (rate || 13)) - (x.E + x.Sr * (rate || 13)));
-    return `<div class="card"><h2>${side === "in" ? "لينا عند الناس" : "علينا للناس"} <small class="mut">(${L.length})</small></h2>${L.length ? `<div class="tw" style="max-height:420px;overflow:auto"><table><tr><th>الحساب</th><th>النوع</th><th>جنيه</th><th>ريال</th></tr>${L.map(x => `<tr class="cl" data-a="${x.a.id}"><td>${esc(x.a.name)}</td><td class="mut">${KINDS[x.a.kind]}</td><td>${x.E ? N(x.E, side === "in" ? "pos" : "neg") : ""}</td><td>${x.Sr ? N(x.Sr, side === "in" ? "pos" : "neg") : ""}</td></tr>`).join("")}
-     <tr><th colspan="2">الإجمالي</th><th>${N(P[side].EGP)}</th><th>${N(P[side].SAR)}</th></tr></table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
+    const L = S.accounts.filter(a => isPerson(a.kind)).map(a => ({ a, E: part(bal(a.id, "EGP")), Sr: part(bal(a.id, "SAR")) })).filter(x => (x.E > 0.009 || x.Sr > 0.009) && curKeep(x.E, x.Sr))
+      .sort((x, y) => curVal(y.E, y.Sr) - curVal(x.E, x.Sr));
+    return `<div class="card"><h2>${side === "in" ? "لينا عند الناس" : "علينا للناس"} <small class="mut">(${L.length})</small></h2>${L.length ? `<div class="tw" style="max-height:420px;overflow:auto"><table><tr><th>الحساب</th><th>النوع</th>${curHead()}</tr>${L.map(x => `<tr class="cl" data-a="${x.a.id}"><td>${esc(x.a.name)}</td><td class="mut">${KINDS[x.a.kind]}</td>${curCols(x.E, x.Sr, side === "in" ? "pos" : "neg")}</tr>`).join("")}
+     <tr><th colspan="2">الإجمالي</th>${curCols(P[side].EGP, P[side].SAR).replace(/td>/g, "th>")}</tr></table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
   }).join("")}</div>
   <div class="card"><h2>آخر العمليات</h2>${opsTable([...S.ops].sort(byNew).slice(0, 10))}</div>`;
   bindRows(); $("#pcm").onclick = e => { const b = e.target.closest("button"); if (!b) return; try { localStorage.setItem("posMode", b.dataset.m); } catch (er) { } S.posMode = b.dataset.m; viewHome(); };
