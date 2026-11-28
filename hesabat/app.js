@@ -1433,17 +1433,20 @@ function viewStaff() {
     $("#seed").onclick = async () => { await api.commit(DEFAULT_STAFF.map(([name, salary, scheme, flatRate], i) => ({ col: "staff", id: api.newId("staff"), data: { name, salary, scheme, flatRate: flatRate || 0, order: i, email: "", createdAt: Date.now() } }))); toast("اتضافوا"); };
     return;
   }
-  const rows = payroll(stM), E = entries(), mf = monthFigures(stM, E);
+  const rows = payroll(stM), E = entries(), mf = monthFigures(stM, E), SB = balances();
   const owner = rows.find(r => r.st.scheme === "owner");
   const salaries = r2(rows.reduce((s, r) => s + r.salary, 0)), comms = r2(rows.reduce((s, r) => s + r.comm, 0));
   const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM && !o.staffId).reduce((s, o) => s + (o.calc?.net || 0), 0));
   const mc = monthClose(stM), companyNet = mc.iv.company;
   $("#view").innerHTML = `<div class="row"><h1>الموظفين والأرباح</h1><span class="sp"></span><input type="month" id="sm" value="${stM}" style="width:auto"><button class="btn o" id="ns">+ موظف</button></div>
-  <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th></th></tr>
+  <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th>حساب العمولة</th><th>العهدة معاه</th><th></th></tr>
   ${rows.map(r => `<tr class="cl" data-st="${r.st.id}"><td><b>${esc(r.st.name)}</b>${r.st.email ? `<br><small class="mut" dir="ltr">${esc(r.st.email)}</small>` : ""}</td><td><small>${schemeTxt(r.st)}</small></td><td>${N(r.done)} <small class="mut">(${r.n})</small></td><td class="mut">${N(r.exp)}</td>
    <td>${r.st.scheme === "owner" ? "—" : r.pct + "%"}</td><td>${N(r.comm, "pos")}</td><td>${N(r.salary)}</td><td><b>${r.st.scheme === "owner" ? N(r.salary + Math.max(0, companyNet)) : N(r.total)}</b></td>
-   <td><small class="mut">${r.next ? `فاضل ${fmt(r.next[0] - r.done)} للـ ${r.next[1]}%` : r.st.scheme === "tier" ? "أعلى شريحة ✓" : ""}</small></td><td><button class="btn g sm" data-e="${r.st.id}">تعديل</button></td></tr>`).join("")}
-  <tr><th colspan="2">الإجمالي</th><th>${N(rows.reduce((s, r) => s + r.done, 0))}</th><th>${N(rows.reduce((s, r) => s + r.exp, 0))}</th><th></th><th>${N(comms)}</th><th>${N(salaries)}</th><th>${N(salaries + comms)}</th><th colspan="2"></th></tr></table></div>
+   <td><small class="mut">${r.next ? `فاضل ${fmt(r.next[0] - r.done)} للـ ${r.next[1]}%` : r.st.scheme === "tier" ? "أعلى شريحة ✓" : ""}</small></td>
+   <td>${r.st.accId && acc(r.st.accId) ? `<a href="#/acc/${r.st.accId}" onclick="event.stopPropagation()">${esc(accName(r.st.accId))}</a><br>${balTxt(SB[r.st.accId]?.EGP || 0, "partner")}` : `<span class="mut">—</span>`}</td>
+   <td>${(r.st.custodyIds || []).filter(acc).map(id => `<a href="#/acc/${id}" onclick="event.stopPropagation()">${esc(accName(id))}</a>: ${N(SB[id]?.EGP || 0)}`).join("<br>") || `<span class="mut">—</span>`}</td>
+   <td><button class="btn g sm" data-e="${r.st.id}">تعديل</button></td></tr>`).join("")}
+  <tr><th colspan="2">الإجمالي</th><th>${N(rows.reduce((s, r) => s + r.done, 0))}</th><th>${N(rows.reduce((s, r) => s + r.exp, 0))}</th><th></th><th>${N(comms)}</th><th>${N(salaries)}</th><th>${N(salaries + comms)}</th><th colspan="4"></th></tr></table></div>
   <div class="grid g2">
    <div class="card"><h2>صافي الشركة — ${monthName(stM)}</h2><table>
     <tr><td>صافي ربح العمليات المقفولة</td><td>${N(mf.net, "pos")}</td></tr>
