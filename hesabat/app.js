@@ -15,7 +15,7 @@ const N = (n, cls = "") => `<span class="n ${cls}">${fmt(n)}</span>`;
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const clean = o => JSON.parse(JSON.stringify(o));
 const CUR = { EGP: "جنيه", SAR: "ريال" };
-const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات" };
+const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات", investor: "مستثمر", equity: "حقوق ملكية / المالك" };
 const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
 const DETAILS = {
@@ -65,6 +65,11 @@ async function firebaseApi() {
         await b.commit();
       }
     },
+    claim: (col, id, data, staleMs = 6e5) => F.runTransaction(db, async tx => {
+      const r = F.doc(db, col, id), s = await tx.get(r);
+      if (s.exists() && !(s.data().status === "closing" && Date.now() - (s.data().at || 0) > staleMs)) return false;
+      tx.set(r, data); return true;
+    }),
     nextNo: key => F.runTransaction(db, async tx => {
       const r = F.doc(db, "accMeta", "counters"); const s = await tx.get(r); const d = s.exists() ? s.data() : {};
       const y = new Date().getFullYear(); const n = (d[key + "Y"] === y ? d[key] || 0 : 0) + 1;
@@ -104,6 +109,7 @@ function demoApi() {
     newId: () => "d" + (++seq) + Math.random().toString(36).slice(2, 6),
     get: async (col, id) => mem[col][id] ? { id, ...mem[col][id] } : null,
     commit: async list => { const cs = new Set(); list.forEach(o => { o.del ? delete mem[o.col][o.id] : mem[o.col][o.id] = o.merge ? { ...mem[o.col][o.id], ...clean(o.data) } : clean(o.data); cs.add(o.col); }); cs.forEach(fire); },
+    claim: async (col, id, data) => { if (mem[col][id]) return false; mem[col][id] = data; return true; },
     nextNo: async key => `${key === "tr" ? "T-" : ""}${new Date().getFullYear()}-${String(++cnt[key]).padStart(4, "0")}`,
     myComms: async email => Object.values(mem.comms).filter(c => c.email === email),
     ai: async () => { throw new Error("الذكاء الاصطناعي مش شغال في نسخة التجربة"); }
@@ -140,7 +146,7 @@ function entries() {
     if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -c.amountEGP, date: op.closedDate || date, ref, opId, kind: "comm", text: `عمولة ${TYPES[op.type] || ""} ${who}` }));
   }
   for (const t of S.transfers) {
-    if (t.kind === "manual") { if (t.acc) E.push({ acc: t.acc, cur: t.cur, amt: t.side === "debit" ? num(t.amount) : -num(t.amount), date: t.date, ref: t.no, trId: t.id, kind: "manual", text: `قيد ${t.side === "debit" ? "عليه" : "له"}: ${t.note || ""}` }); }
+    if (t.kind === "manual") { if (t.acc) E.push({ acc: t.acc, cur: t.cur, amt: t.side === "debit" ? num(t.amount) : -num(t.amount), date: t.date, ref: t.no, trId: t.id, kind: "manual", mclose: t.mclose || "", text: `قيد ${t.side === "debit" ? "عليه" : "له"}: ${t.note || ""}` }); }
     else pushMove(E, t, t.date, t.no, null, t.id);
   }
   return E;
@@ -182,7 +188,7 @@ async function boot() {
     $("#hdr").style.display = ""; $("#who").textContent = u.displayName || S.email;
     if (S.role === "full") {
       ["accounts", "ops", "transfers"].forEach(c => api.watch(c, d => { S[c] = d; S.ready[c] = 1; refresh(); }));
-      api.watch("accMeta", d => { S.meta = Object.fromEntries(d.map(x => [x.id, x])); });
+      api.watch("accMeta", d => { S.meta = Object.fromEntries(d.map(x => [x.id, x])); if (S.loaded && /closes|investors|staff$/.test(location.hash) && !S.dirty && !$(".modal")) route(true); });
       api.watch("closings", d => { S.closings = d; });
       api.watch("staff", d => { S.staff = d; if (S.loaded && /staff|home|m$/.test(location.hash) && !S.dirty) route(true); });
       if (S.email === OWNER) api.watch("accUsers", d => { S.users = d; refresh(); });
@@ -203,14 +209,14 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
 }
 function refresh() {
   // re-render read-only pages when data changes; never wipe an open form
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) return;
-  if (!S.loaded) { S.loaded = true; setTimeout(saveSnapshot, 4000); return route(); }
+  if (!S.loaded) { S.loaded = true; setTimeout(saveSnapshot, 4000); setTimeout(() => autoClose().catch(() => { }), 6000); return route(); }
   if (S.dirty || /\/(new|edit)$/.test(location.hash)) return refreshPickers();
   route(true);
 }
@@ -235,6 +241,9 @@ function route() {
   else if (p === "collect") viewCollect();
   else if (p === "open") viewOpen();
   else if (p === "staff") viewStaff();
+  else if (p === "investors") viewInvestors();
+  else if (p === "expenses") viewExpenses();
+  else if (p === "closes") viewCloses();
   else if (p === "close") viewClose();
   else if (p === "users") viewUsers();
   else viewHome();
@@ -352,7 +361,7 @@ const daysSince = d => d ? Math.floor((Date.parse(today()) - Date.parse(d)) / DA
 function sarRate() { return num(S.meta?.settings?.sarRate) || num([...S.ops].sort(byNew).find(o => num(o.saleRate))?.saleRate) || 0; }
 const custodyLimit = () => num(S.meta?.settings?.custodyLimit) || 20000;
 const toE = (o, rate = sarRate()) => r2((o.EGP || 0) + (o.SAR || 0) * rate);
-const isPerson = k => !isMoney(k) && k !== "expense";
+const isPerson = k => !isMoney(k) && k !== "expense" && k !== "investor" && k !== "equity";
 // last movement date for every account (new system entries + last date carried from the old program)
 function lastMoves() {
   const L = {};
@@ -364,13 +373,14 @@ function lastMoves() {
   return L;
 }
 function position(B = balances()) {
-  const P = { cash: { EGP: 0, SAR: 0 }, in: { EGP: 0, SAR: 0 }, out: { EGP: 0, SAR: 0 } };
+  const P = { cash: { EGP: 0, SAR: 0 }, in: { EGP: 0, SAR: 0 }, out: { EGP: 0, SAR: 0 }, inv: { EGP: 0, SAR: 0 }, own: { EGP: 0, SAR: 0 } };
   for (const a of S.accounts) for (const c of ["EGP", "SAR"]) {
     const v = B[a.id]?.[c] || 0;
-    if (isMoney(a.kind)) P.cash[c] += v; else if (a.kind !== "expense") { if (v > 0) P.in[c] += v; else P.out[c] -= v; }
+    if (isMoney(a.kind)) P.cash[c] += v; else if (a.kind === "investor") P.inv[c] -= v; else if (a.kind === "equity") P.own[c] -= v; else if (a.kind !== "expense") { if (v > 0) P.in[c] += v; else P.out[c] -= v; }
   }
   for (const k in P) { P[k].EGP = r2(P[k].EGP); P[k].SAR = r2(P[k].SAR); }
   P.net = { EGP: r2(P.cash.EGP + P.in.EGP - P.out.EGP), SAR: r2(P.cash.SAR + P.in.SAR - P.out.SAR) };
+  P.netOwn = { EGP: r2(P.net.EGP - P.inv.EGP), SAR: r2(P.net.SAR - P.inv.SAR) };
   return P;
 }
 // month figures: closed ops by closing month + expenses booked to expense accounts
@@ -379,9 +389,10 @@ function monthFigures(m, E = entries()) {
   const ops = S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === m);
   const sm = f => r2(ops.reduce((s, o) => s + (o.calc?.[f] || 0), 0));
   const expAcc = new Set(S.accounts.filter(a => a.kind === "expense").map(a => a.id));
-  const exp = r2(E.filter(e => expAcc.has(e.acc) && monthOf(e.date) === m && e.kind !== "cost").reduce((s, e) => s + (e.cur === "SAR" ? e.amt * rate : e.amt), 0));
-  const f = { m, n: ops.length, sale: sm("saleE"), cost: sm("costE"), profit: sm("profit"), comm: sm("commT"), net: sm("net"), exp };
-  f.final = r2(f.net - exp);
+  const ex = E.filter(e => expAcc.has(e.acc) && monthOf(e.date) === m && e.kind !== "cost"), val = e => e.cur === "SAR" ? e.amt * rate : e.amt;
+  const exp = r2(ex.filter(e => !e.mclose).reduce((s, e) => s + val(e), 0)), expFix = r2(ex.filter(e => e.mclose).reduce((s, e) => s + val(e), 0));
+  const f = { m, n: ops.length, sale: sm("saleE"), cost: sm("costE"), profit: sm("profit"), comm: sm("commT"), net: sm("net"), exp, expFix };
+  f.final = r2(f.net - exp - expFix);
   return f;
 }
 const prevMonth = m => { const [y, mo] = m.split("-").map(Number); const d = new Date(y, mo - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -428,7 +439,9 @@ function viewHome() {
    <div class="stat"><span>فلوس الشركة (خزن + بنوك + عهد)</span><b>${N(toE(P.cash))} ج</b><small class="mut">${fmt(P.cash.EGP)} ج + ${fmt(P.cash.SAR)} ر</small></div>
    <div class="stat"><span>لينا عند الناس</span><b class="pos">${N(toE(P.in))} ج</b><small class="mut">${fmt(P.in.EGP)} ج + ${fmt(P.in.SAR)} ر</small></div>
    <div class="stat"><span>علينا للناس</span><b class="neg">${N(toE(P.out))} ج</b><small class="mut">${fmt(P.out.EGP)} ج + ${fmt(P.out.SAR)} ر</small></div>
-   <div class="stat" style="border-color:var(--b)"><span>صافي وضع الشركة</span><b>${N(toE(P.net))} ج</b><small class="mut">${fmt(P.net.EGP)} ج + ${fmt(P.net.SAR)} ر</small></div>
+   <div class="stat" style="border-color:var(--b)"><span>صافي وضع الشركة (بالمستثمرين)</span><b>${N(toE(P.net))} ج</b><small class="mut">${fmt(P.net.EGP)} ج + ${fmt(P.net.SAR)} ر</small></div>
+   ${P.inv.EGP || P.inv.SAR ? `<div class="stat"><span>حقوق المستثمرين (رأس مال + أرباح لسه متصرفتش)</span><b class="neg">${N(toE(P.inv))} ج</b></div>
+   <div class="stat" style="border-color:var(--o)"><span>حق الشركة من غير المستثمرين</span><b>${N(toE(P.netOwn))} ج</b></div>` : ""}
   </div></div>
   <div class="card"><div class="row"><h2 style="margin:0">${monthName(m)}</h2><span class="mut">مقارنة بـ ${monthName(prev.m)}</span><span class="sp"></span><a href="#/reports">التقارير الكاملة ←</a></div><br>
    <div class="grid g4">
@@ -475,7 +488,7 @@ function opsTable(list) {
   if (!list.length) return `<p class="mut">لا توجد عمليات</p>`;
   const B = balances();
   return `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>الموظف</th><th>التفاصيل</th><th>البيع ج</th><th>صافي الربح</th><th>الدفع</th><th>الحالة</th></tr>
-  ${list.map(o => `<tr class="cl" data-o="${o.id}"><td><b class="n">${esc(o.no)}</b></td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td><td>${esc(staffBy(o.staffId)?.name || "")}</td>
+  ${list.map(o => `<tr class="cl" data-o="${o.id}"><td><b class="n">${esc(o.no)}</b></td><td class="n">${dtm(o.date, o.createdAt)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td><td>${esc(staffBy(o.staffId)?.name || "")}</td>
   <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net, o.calc?.net < 0 ? "neg" : "pos")}</td><td>${payStatus(o, B).html}</td>
   <td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>`;
 }
@@ -682,7 +695,7 @@ function viewOp(id) {
   $("#view").innerHTML = `<div class="row"><h1>عملية ${esc(o.no)} — ${TYPES[o.type]}</h1><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة " + esc(o.closedDate || "") : "مفتوحة"}</span><span class="sp"></span>
    <a class="btn" href="#/op/${o.id}/edit">تعديل</a><button class="btn o" id="tg">${o.status === "closed" ? "إعادة فتح" : "قفل العملية ونزول الربح"}</button>${(() => { const st = payStatus(o).st; return st === "unpaid" || st === "part" ? `<button class="btn" id="pay">💵 تسجيل سداد</button>` : ""; })()}<button class="btn g" id="pr">طباعة إيصال</button><button class="btn red" id="dl">حذف</button></div>
   <div class="layout"><div>
-   <div class="card"><div class="kv"><div><span>التاريخ</span>${esc(o.date)}</div><div><span>العميل</span><a href="#/acc/${o.customer}">${esc(cust.name || "—")}</a></div><div><span>موبايل العميل</span><span class="n">${esc(cust.phone || "")}</span></div>
+   <div class="card"><div class="kv"><div><span>التاريخ والوقت</span>${dtm(o.date, o.createdAt)}${o.closedDate ? ` <small class="mut">· اتقفلت ${esc(o.closedDate)}</small>` : ""}</div><div><span>العميل</span><a href="#/acc/${o.customer}">${esc(cust.name || "—")}</a></div><div><span>موبايل العميل</span><span class="n">${esc(cust.phone || "")}</span></div>
    ${dl.filter(([k]) => o.details?.[k]).map(([k, lb]) => `<div><span>${lb}</span><b>${esc(o.details[k])}</b></div>`).join("")}
    <div><span>سعر بيع الريال</span>${o.saleRate || "—"}</div><div><span>سعر شراء الريال</span>${o.buyRate || "—"}</div></div>${o.note ? `<p class="mut">ملاحظات: ${esc(o.note)}</p>` : ""}</div>
    <div class="card"><h2>البيع</h2>${lines(o.sales, "على حساب")}</div>
@@ -1116,7 +1129,7 @@ function viewTransfers() {
     const q = $("#q").value.trim().toLowerCase();
     const list = S.transfers.filter(t => !q || [t.no, accName(t.from), accName(t.to), accName(t.acc), t.note].join(" ").toLowerCase().includes(q)).sort(byNew);
     $("#res").innerHTML = list.length ? `<div class="tw"><table><tr><th>الرقم</th><th>التاريخ</th><th>من</th><th>إلى</th><th>المبلغ</th><th>بيان</th><th></th></tr>
-    ${list.map(t => `<tr><td class="n">${esc(t.no)}</td><td class="n">${esc(t.date)}</td>${t.kind === "manual" ? `<td colspan="2"><a href="#/acc/${t.acc}">${esc(accName(t.acc))}</a> <span class="tag ${t.side === "debit" ? "late" : "closed"}">قيد ${t.side === "debit" ? "عليه" : "له"}</span></td>` : `<td><a href="#/acc/${t.from}">${esc(accName(t.from))}</a></td><td><a href="#/acc/${t.to}">${esc(accName(t.to))}</a></td>`}
+    ${list.map(t => `<tr><td class="n">${esc(t.no)}</td><td class="n">${dtm(t.date, t.createdAt)}</td>${t.kind === "manual" ? `<td colspan="2"><a href="#/acc/${t.acc}">${esc(accName(t.acc))}</a> <span class="tag ${t.side === "debit" ? "late" : "closed"}">قيد ${t.side === "debit" ? "عليه" : "له"}</span></td>` : `<td><a href="#/acc/${t.from}">${esc(accName(t.from))}</a></td><td><a href="#/acc/${t.to}">${esc(accName(t.to))}</a></td>`}
     <td>${N(t.amount)} ${CUR[t.cur]}${fxTxt(t)}</td><td>${esc(t.note || "")}${t.settles?.length ? `<br><small class="pos">سداد: ${t.settles.map(x => esc(S.ops.find(o => o.id === x.opId)?.no || "")).join("، ")}</small>` : ""}</td>
     <td style="white-space:nowrap">${(t.files || []).map(f => `<button class="btn g sm" data-img="${f.id}">📎</button>`).join("")} <button class="btn g sm" data-p="${t.id}">طباعة</button> <button class="btn g sm" data-e="${t.id}">تعديل</button> <button class="btn red sm" data-d="${t.id}">حذف</button></td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد تحويلات</p>`;
   };
@@ -1258,7 +1271,7 @@ function viewMobile() {
    <label>صورة الإيصال</label><input type="file" name="img" accept="image/*,application/pdf" multiple>
    <button type="button" class="btn big" id="msv">حفظ التحويل</button></form>`}
   <div class="card"><h2>اللي دخلته النهارده (${mine.length})</h2>${mine.length ? mine.map(x => x.t === "op"
-    ? `<div class="mrow"><b>✈️ ${esc(x.d.no)}</b> ${esc(accName(x.d.customer))} ${esc(x.d.details?.pnr || "")}<span>${fmt(x.d.calc?.saleE)} ج · ربح ${fmt(x.d.calc?.net)}</span></div>`
+    ? `<div class="mrow"><small class="mut">${tm(x.k)}</small><b>✈️ ${esc(x.d.no)}</b> ${esc(accName(x.d.customer))} ${esc(x.d.details?.pnr || "")}<span>${fmt(x.d.calc?.saleE)} ج · ربح ${fmt(x.d.calc?.net)}</span></div>`
     : x.d.kind === "manual" ? `<div class="mrow"><b>📝 ${esc(x.d.no)}</b> ${esc(accName(x.d.acc))} ${x.d.side === "debit" ? "عليه" : "له"}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`
     : `<div class="mrow"><b>💸 ${esc(x.d.no)}</b> ${esc(accName(x.d.from))} ← ${esc(accName(x.d.to))}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`).join("") : `<p class="mut">لسه مفيش</p>`}
    <p style="margin-top:10px"><a href="#/home">فتح النظام الكامل ←</a></p></div>`;
@@ -1413,7 +1426,7 @@ function viewStaff() {
   const owner = rows.find(r => r.st.scheme === "owner");
   const salaries = r2(rows.reduce((s, r) => s + r.salary, 0)), comms = r2(rows.reduce((s, r) => s + r.comm, 0));
   const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM && !o.staffId).reduce((s, o) => s + (o.calc?.net || 0), 0));
-  const companyNet = r2(mf.net - salaries - comms - mf.exp);
+  const mc = monthClose(stM), companyNet = mc.iv.company;
   $("#view").innerHTML = `<div class="row"><h1>الموظفين والأرباح</h1><span class="sp"></span><input type="month" id="sm" value="${stM}" style="width:auto"><button class="btn o" id="ns">+ موظف</button></div>
   <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th></th></tr>
   ${rows.map(r => `<tr class="cl" data-st="${r.st.id}"><td><b>${esc(r.st.name)}</b>${r.st.email ? `<br><small class="mut" dir="ltr">${esc(r.st.email)}</small>` : ""}</td><td><small>${schemeTxt(r.st)}</small></td><td>${N(r.done)} <small class="mut">(${r.n})</small></td><td class="mut">${N(r.exp)}</td>
@@ -1426,7 +1439,9 @@ function viewStaff() {
     ${unassigned ? `<tr><td class="mut">منها عمليات من غير موظف</td><td class="mut">${N(unassigned)}</td></tr>` : ""}
     <tr><td>− الرواتب الثابتة (شامل المدير)</td><td>${N(salaries, "neg")}</td></tr>
     <tr><td>− عمولات الموظفين</td><td>${N(comms, "neg")}</td></tr>
-    <tr><td>− المصاريف</td><td>${N(mf.exp, "neg")}</td></tr>
+    <tr><td>− المصروفات الثابتة</td><td>${N(mc.fixT, "neg")}</td></tr>
+    <tr><td>− النثريات</td><td>${N(mf.exp, "neg")}</td></tr>
+    <tr><td>− أرباح المستثمرين</td><td>${N(mc.iv.paid, "neg")}</td></tr>
     <tr style="font-weight:800;font-size:16px"><td>صافي أرباح الشركة</td><td class="${companyNet < 0 ? "neg" : "pos"}">${N(companyNet)}</td></tr>
     ${owner ? `<tr><td>مستحق ${esc(owner.st.name)} (راتب + الصافي)</td><td><b>${N(owner.salary + Math.max(0, companyNet))}</b></td></tr>` : ""}</table></div>
    <div class="card"><h2>شرائح العمولة</h2><table><tr><th>ربح الموظف في الشهر</th><th>النسبة</th></tr><tr><td>أقل من 5,000</td><td>0%</td></tr><tr><td>5,000 – 10,000</td><td>5%</td></tr><tr><td>10,000 – 15,000</td><td>10%</td></tr><tr><td>15,000 – 20,000</td><td>15%</td></tr><tr><td>20,000 – 25,000</td><td>20%</td></tr><tr><td>25,000 فأكتر</td><td>25% (الحد الأقصى)</td></tr></table>
@@ -1577,7 +1592,7 @@ function viewOpen() {
         <div>${TYPES[o.type] || ""} — <b>${esc(accName(o.customer))}</b> ${esc(acc(o.customer)?.phone || "")}</div><div class="mut" style="font-size:13px">${esc([o.details?.pax, o.details?.pnr, o.details?.route, staffBy(o.staffId)?.name].filter(Boolean).join(" · "))}</div>
         <div class="row" style="margin-top:6px"><span>بيع ${fmt(o.calc?.saleE)} · ربح ${fmt(o.calc?.net)}</span><span class="sp"></span><button class="btn sm o" data-close="${o.id}">قفل ✓</button></div></div>`; }).join("")
       : `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>من كام يوم</th><th>النوع</th><th>العميل</th><th>الموبايل</th><th>التفاصيل</th><th>الموظف</th><th>البيع</th><th>الربح المتوقع</th><th>الدفع</th><th></th></tr>
-      ${list.map(o => { const d = daysSince(o.date); return `<tr class="cl" data-o="${o.id}"><td class="n"><b>${esc(o.no)}</b></td><td class="n">${esc(o.date)}</td><td><span class="tag ${d > 7 ? "late" : "open"}">${d} يوم</span></td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td><td class="n">${esc(acc(o.customer)?.phone || o.details?.mobile || "")}</td><td>${esc([o.details?.pax, o.details?.pnr, o.details?.route].filter(Boolean).join(" · "))}</td><td>${esc(staffBy(o.staffId)?.name || "")}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net)}</td><td>${payStatus(o, B).html}</td><td><button class="btn sm o" data-close="${o.id}">قفل ✓</button></td></tr>`; }).join("")}</table></div>`)
+      ${list.map(o => { const d = daysSince(o.date); return `<tr class="cl" data-o="${o.id}"><td class="n"><b>${esc(o.no)}</b></td><td class="n">${dtm(o.date, o.createdAt)}</td><td><span class="tag ${d > 7 ? "late" : "open"}">${d} يوم</span></td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td><td class="n">${esc(acc(o.customer)?.phone || o.details?.mobile || "")}</td><td>${esc([o.details?.pax, o.details?.pnr, o.details?.route].filter(Boolean).join(" · "))}</td><td>${esc(staffBy(o.staffId)?.name || "")}</td><td>${N(o.calc?.saleE)}</td><td>${N(o.calc?.net)}</td><td>${payStatus(o, B).html}</td><td><button class="btn sm o" data-close="${o.id}">قفل ✓</button></td></tr>`; }).join("")}</table></div>`)
       : `<p class="mut">مفيش عمليات مفتوحة${q ? " بالبحث ده" : ""} 👍</p>`);
     bindRows($("#or")); $$(".ocard").forEach(c => c.onclick = () => location.hash = "#/op/" + c.dataset.o);
     $$("[data-close]").forEach(b => b.onclick = async e => {
@@ -1688,5 +1703,226 @@ function entryModal(t = {}) {
   });
 }
 
+/* ================= investors, expenses & monthly closing ================= */
+const SET = () => S.meta?.settings || {};
+const tm = ts => ts ? new Date(ts).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }) : "";
+const dtm = (d, ts) => `${esc(d || "")}${ts ? ` <small class="mut">${tm(ts)}</small>` : ""}`;
+const daysIn = m => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+const lastDay = m => `${m}-${String(daysIn(m)).padStart(2, "0")}`;
+const monthEnded = m => lastDay(m) < today();
+const nextMonth = m => { const [y, mo] = m.split("-").map(Number); const d = new Date(y, mo, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+
+// capital movements of an investor: + deposit, − withdrawal (transfers flagged capital)
+function capMoves(id) {
+  const L = [];
+  S.transfers.filter(t => t.capital).forEach(t => {
+    if (t.kind === "manual") { if (t.acc === id) L.push({ date: t.date, d: (t.side === "credit" ? 1 : -1) * num(t.amount) }); }
+    else if (t.from === id) L.push({ date: t.date, d: num(t.amount) });
+    else if (t.to === id) L.push({ date: t.date, d: -num(t.toAmount || t.amount) });
+  });
+  return L;
+}
+const capNow = id => r2(capMoves(id).filter(x => x.date <= today()).reduce((s, x) => s + x.d, 0));
+// average capital over the month, day by day (a withdrawal counts from its date)
+function capAvg(id, m, upTo) {
+  const mv = capMoves(id), last = upTo || daysIn(m); let sum = 0;
+  for (let d = 1; d <= last; d++) { const ds = `${m}-${String(d).padStart(2, "0")}`; sum += mv.filter(x => x.date <= ds).reduce((s, x) => s + x.d, 0); }
+  return r2(sum / last);
+}
+function investorSplit(m, P, upTo) {
+  const st = SET(), share = (num(st.invShare) || 50) / 100, capPct = (num(st.invCap) || 3) / 100, comp = num(st.companyCapital);
+  const inv = S.accounts.filter(a => a.kind === "investor").map(a => ({ a, avg: capAvg(a.id, m, upTo), now: capNow(a.id) }));
+  const total = comp + inv.reduce((s, x) => s + Math.max(0, x.avg), 0);
+  inv.forEach(x => {
+    x.frac = total ? Math.max(0, x.avg) / total : 0;
+    x.raw = P > 0 ? r2(P * x.frac * share) : 0;
+    x.max = r2(Math.max(0, x.avg) * capPct * (upTo ? upTo / daysIn(m) : 1));
+    x.pay = r2(Math.min(x.raw, x.max));
+  });
+  const paid = r2(inv.reduce((s, x) => s + x.pay, 0));
+  return { inv, comp, total: r2(total), paid, company: r2(P - paid), share, capPct };
+}
+// full month computation used by both the live estimate and the closing
+function monthClose(m, upTo) {
+  const E = entries().filter(e => !e.mclose || e.mclose !== m);
+  const mf = monthFigures(m, E), rows = payroll(m);
+  const fixed = (SET().fixed || []).filter(f => num(f.amount) && !f.off);
+  const fixT = r2(fixed.reduce((s, f) => s + num(f.amount), 0));
+  const sal = r2(rows.reduce((s, r) => s + r.salary, 0)), com = r2(rows.reduce((s, r) => s + r.comm, 0));
+  const P = r2(mf.net - sal - com - fixT - mf.exp);
+  const iv = investorSplit(m, P, upTo);
+  return { m, mf, rows, fixed, fixT, sal, com, varExp: mf.exp, P, iv };
+}
+async function ensureAcc(name, kind) {
+  const ex = S.accounts.find(a => a.name === name && a.kind === kind); if (ex) return { id: ex.id, W: [] };
+  const id = api.newId("accounts"), data = { name, kind, phone: "", note: "اتعمل تلقائي", openEGP: 0, openSAR: 0, createdAt: Date.now(), by: S.email };
+  S.accounts.push({ id, ...data }); return { id, W: [{ col: "accounts", id, data }] };
+}
+async function doMonthClose(m, auto) {
+  if (!monthEnded(m)) { toast("الشهر لسه مخلصش"); return false; }
+  if (!(await api.claim("accMeta", "close_" + m, { status: "closing", by: S.email, at: Date.now() }))) return false;
+  try {
+    const c = monthClose(m), d = lastDay(m), W = [], note = `تقفيل ${monthName(m)}`;
+    const man = (accId, side, amount, txt) => { if (!accId || !r2(amount)) return; W.push({ col: "transfers", id: api.newId("transfers"), data: { kind: "manual", acc: accId, side, amount: r2(Math.abs(amount)), cur: "EGP", date: d, note: `${txt} — ${note}`, mclose: m, auto: !!auto, by: S.email, createdAt: Date.now(), files: [], no: "" } }); };
+    const salE = await ensureAcc("رواتب وعمولات الموظفين", "expense"); W.push(...salE.W);
+    const fixE = await ensureAcc("مصروفات ثابتة", "expense"); W.push(...fixE.W);
+    const staffAcc = async (st, kind, suffix) => {
+      if (st.accId && acc(st.accId)) return st.accId;
+      const x = await ensureAcc(st.name + suffix, kind); W.push(...x.W); W.push({ col: "staff", id: st.id, data: { accId: x.id }, merge: true }); return x.id;
+    };
+    for (const r of c.rows) {
+      if (r.st.scheme === "owner") continue;
+      const a = await staffAcc(r.st, "partner", " (موظف)");
+      if (r.salary) { man(a, "credit", r.salary, "راتب"); man(salE.id, "debit", r.salary, "راتب " + r.st.name); }
+      if (r.comm) { man(a, "credit", r.comm, `كوميشن ${r.pct}% على ${fmt(r.done)}`); man(salE.id, "debit", r.comm, "كوميشن " + r.st.name); }
+    }
+    for (const f of c.fixed) { const x = await ensureAcc(f.name, "supplier"); W.push(...x.W); man(x.id, "credit", f.amount, "مستحق " + f.name); man(fixE.id, "debit", f.amount, f.name); }
+    for (const x of c.iv.inv) if (x.pay) man(x.a.id, "credit", x.pay, `أرباح (متوسط رأس مال ${fmt(x.avg)})`);
+    const own = c.rows.find(r => r.st.scheme === "owner");
+    if (own) {
+      const a = await staffAcc(own.st, "equity", " (المالك)");
+      if (own.salary) { man(a, "credit", own.salary, "راتب المدير"); man(salE.id, "debit", own.salary, "راتب " + own.st.name); }
+      if (c.iv.company) man(a, c.iv.company > 0 ? "credit" : "debit", c.iv.company, c.iv.company > 0 ? "صافي أرباح الشركة" : "خسارة الشركة");
+    }
+    const n0 = await api.nextNo("tr"); let k = 0;
+    W.forEach(w => { if (w.col === "transfers") { w.data.no = k ? `${n0}/${k}` : n0; k++; } });
+    const report = clean({ ...liveReport(c), m, at: Date.now(), by: S.email, auto: !!auto, status: "done" });
+    W.push({ col: "accMeta", id: "close_" + m, data: report });
+    await api.commit(W);
+    toast(`✅ اتقفل ${monthName(m)} واتوزعت الأرباح`); return true;
+  } catch (e) { await api.commit([{ col: "accMeta", id: "close_" + m, del: true }]).catch(() => { }); toast("فشل التقفيل: " + e.message); return false; }
+}
+function pendingMonths() { const L = [], cur = monthOf(today()); let m = SET().closeFrom || "2026-11"; while (m < cur) { if (!S.meta?.["close_" + m]) L.push(m); m = nextMonth(m); } return L; }
+// runs when the app opens: closes every month that ended and wasn't closed yet
+async function autoClose() { if (S.role !== "full" || !S.staff?.length) return; for (const m of pendingMonths()) await doMonthClose(m, true); }
+
+/* ---------- investors page ---------- */
+function viewInvestors() {
+  const st = SET(), m = monthOf(today()), day = +today().slice(8), B = balances();
+  const c = monthClose(m, day), inv = c.iv.inv, capT = inv.reduce((s, x) => s + x.now, 0);
+  const caps = S.transfers.filter(t => t.capital).sort(byNew);
+  $("#view").innerHTML = `<div class="row"><h1>المستثمرين</h1><span class="sp"></span><button class="btn g" id="cm">حركة رأس مال (إيداع / سحب)</button><button class="btn o" id="ni">+ مستثمر</button></div>
+  <div class="card"><h2>إعدادات التوزيع</h2><div class="grid g4">
+   <div><label>رأس مال الشركة (من غير المستثمرين)</label><input id="cc" inputmode="decimal" value="${st.companyCapital || ""}"></div>
+   <div><label>نصيب المستثمر من ربح حصته %</label><input id="is" inputmode="decimal" value="${st.invShare ?? 50}"></div>
+   <div><label>الحد الأقصى شهرياً من رأس ماله %</label><input id="ic" inputmode="decimal" value="${st.invCap ?? 3}"></div>
+   <div style="align-self:end"><button class="btn" id="ss">حفظ</button></div></div>
+   <p class="mut" style="font-size:12px">حصة المستثمر = متوسط رأس ماله اليومي في الشهر ÷ (رأس مال الشركة + رأس مال كل المستثمرين). ربح حصته = صافي ربح الشهر (بعد الرواتب والكوميشن والمصروفات) × الحصة. بياخد ${st.invShare ?? 50}% منه بحد أقصى ${st.invCap ?? 3}% من رأس ماله في الشهر، والباقي للشركة.</p></div>
+  <div class="grid g4">
+   <div class="stat"><span>رأس مال الشركة</span><b>${N(c.iv.comp)} ج</b></div>
+   <div class="stat"><span>رأس مال المستثمرين دلوقتي</span><b>${N(capT)} ج</b></div>
+   <div class="stat"><span>إجمالي رأس المال</span><b>${N(c.iv.comp + capT)} ج</b></div>
+   <div class="stat"><span>صافي ربح ${monthName(m)} لحد النهارده</span><b class="${c.P < 0 ? "neg" : "pos"}">${N(c.P)} ج</b></div></div><br>
+  <div class="card tw"><h2>تقدير أرباح ${monthName(m)} لحد النهارده</h2>${inv.length ? `<table><tr><th>المستثمر</th><th>رأس ماله دلوقتي</th><th>متوسط الشهر</th><th>حصته</th><th>ربح حصته × ${Math.round(c.iv.share * 100)}%</th><th>الحد الأقصى</th><th>المستحق</th><th>رصيد حسابه</th></tr>
+   ${inv.map(x => `<tr class="cl" data-a="${x.a.id}"><td><b>${esc(x.a.name)}</b></td><td>${N(x.now)}</td><td>${N(x.avg)}</td><td>${(x.frac * 100).toFixed(1)}%</td><td>${N(x.raw)}</td><td>${N(x.max)}</td><td><b class="pos">${N(x.pay)}</b></td><td>${balTxt(B[x.a.id]?.EGP || 0, "investor")}</td></tr>`).join("")}
+   <tr><th colspan="6">نصيب الشركة من الربح</th><th colspan="2">${N(c.iv.company)}</th></tr></table>` : `<p class="mut">لسه مفيش مستثمرين — دوس "+ مستثمر" وبعدين "حركة رأس مال"</p>`}</div>
+  <div class="card"><h2>حركات رأس المال</h2>${caps.length ? `<table><tr><th>التاريخ</th><th>المستثمر</th><th>الحركة</th><th>المبلغ</th><th>بيان</th></tr>${caps.map(t => { const id = t.kind === "manual" ? t.acc : acc(t.from)?.kind === "investor" ? t.from : t.to, dep = t.kind === "manual" ? t.side === "credit" : t.from === id; return `<tr><td class="n">${dtm(t.date, t.createdAt)}</td><td>${esc(accName(id))}</td><td><span class="tag ${dep ? "closed" : "late"}">${dep ? "إيداع" : "سحب"}</span></td><td>${N(t.amount)}</td><td>${esc(t.note || "")}</td></tr>`; }).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>`;
+  bindRows();
+  $("#ss").onclick = () => saveSettings({ companyCapital: num($("#cc").value), invShare: num($("#is").value) || 50, invCap: num($("#ic").value) || 3 }).then(() => { toast("اتحفظ"); viewInvestors(); });
+  $("#ni").onclick = () => accountModal({ kind: "investor" });
+  $("#cm").onclick = () => capitalModal();
+}
+function capitalModal() {
+  modal(`<h2>حركة رأس مال مستثمر</h2><form id="cf" autocomplete="off"><div class="grid g2">
+   <div style="grid-column:1/-1"><label>المستثمر</label>${pickerHTML("inv", "", "investor", "اسم المستثمر…")}</div>
+   <div><label>النوع</label><select name="side"><option value="dep">إيداع (زيادة رأس مال)</option><option value="wd">سحب جزء من رأس المال</option></select></div>
+   <div><label>المبلغ (جنيه)</label><input name="amount" inputmode="decimal"></div>
+   <div><label>التاريخ (الحسبة اليومية بتبدأ منه)</label><input type="date" name="date" value="${today()}"></div>
+   <div><label>الفلوس دخلت / خرجت من</label>${pickerHTML("box", "", "cash,bank", "الخزنة / البنك — سيبه فاضي لو رصيد قديم")}</div>
+   <div style="grid-column:1/-1"><label>بيان</label><input name="note"></div></div><br>
+   <div class="row"><button type="button" class="btn" id="csv">حفظ</button><button type="button" class="btn g" id="ccx">إلغاء</button></div></form>`, (mm, close) => {
+    const f = $("#cf", mm), q = n => f.querySelector(`[name=${n}]`); bindPickers(f); $("#ccx", mm).onclick = close;
+    $("#csv", mm).onclick = async () => {
+      const inv = pid(q("inv")), amt = num(q("amount").value), box = pid(q("box")), dep = q("side").value === "dep";
+      if (!inv || acc(inv)?.kind !== "investor") return toast("اختار مستثمر من القايمة (نوع حسابه مستثمر)");
+      if (!amt) return toast("اكتب المبلغ");
+      if (q("box").value.trim() && !box) return toast("اختار الخزنة من القايمة");
+      const id = api.newId("transfers"), base = { capital: true, amount: amt, cur: "EGP", date: q("date").value || today(), note: q("note").value.trim() || (dep ? "إيداع رأس مال" : "سحب من رأس المال"), files: [], createdAt: Date.now(), by: S.email };
+      const d = box ? { ...base, from: dep ? inv : box, to: dep ? box : inv, toCur: "", toAmount: 0 } : { ...base, kind: "manual", acc: inv, side: dep ? "credit" : "debit" };
+      try { d.no = await api.nextNo("tr"); await api.commit([{ col: "transfers", id, data: d }]); toast("اتسجلت حركة رأس المال"); close(); }
+      catch (e) { toast(e.message); }
+    };
+  });
+}
+
+/* ---------- expenses page ---------- */
+let exM = null;
+function viewExpenses() {
+  exM = exM || monthOf(today());
+  const fixed = SET().fixed || [], E = entries(), rate = sarRate();
+  const expAcc = new Set(S.accounts.filter(a => a.kind === "expense").map(a => a.id));
+  const vars = E.filter(e => expAcc.has(e.acc) && monthOf(e.date) === exM && e.kind !== "cost" && !e.mclose);
+  const vT = r2(vars.reduce((s, e) => s + (e.cur === "SAR" ? e.amt * rate : e.amt), 0)), fT = r2(fixed.filter(f => !f.off).reduce((s, f) => s + num(f.amount), 0));
+  $("#view").innerHTML = `<div class="row"><h1>المصروفات</h1><span class="sp"></span><input type="month" id="em" value="${exM}" style="width:auto"><button class="btn o" id="ne">+ إضافة مصروف</button></div>
+  <div class="grid g4"><div class="stat"><span>مصروفات ثابتة شهرياً</span><b>${N(fT)} ج</b><small class="mut">بتتسجل لوحدها في تقفيل الشهر</small></div><div class="stat"><span>نثريات ${monthName(exM)}</span><b class="neg">${N(vT)} ج</b></div><div class="stat"><span>الإجمالي</span><b>${N(fT + vT)} ج</b></div></div><br>
+  <div class="grid g2"><div class="card"><h2>المصروفات الثابتة</h2>${fixed.length ? `<table><tr><th>البند</th><th>المبلغ</th><th></th></tr>${fixed.map((f, i) => `<tr><td>${esc(f.name)}${f.off ? ' <small class="mut">(موقوف)</small>' : ""}</td><td>${N(f.amount)}</td><td><button class="btn g sm" data-fe="${i}">تعديل</button> <button class="btn red sm" data-fd="${i}">حذف</button></td></tr>`).join("")}</table>` : `<p class="mut">ضيف الإيجار والفواتير الثابتة من "إضافة مصروف" ← ثابت شهرياً</p>`}
+   <p class="mut" style="font-size:12px">آخر الشهر كل بند بيتسجل مصروف، وبيتحط في حساب باسم البند "له". لما تدفعه اعمل تحويل من الخزنة لحساب البند.</p></div>
+  <div class="card"><h2>النثريات — ${monthName(exM)}</h2>${vars.length ? `<table><tr><th>التاريخ</th><th>البند</th><th>البيان</th><th>المبلغ</th></tr>${vars.sort((a, b) => (b.date || "").localeCompare(a.date || "")).map(e => `<tr><td class="n">${esc(e.date)}</td><td>${esc(accName(e.acc))}</td><td>${esc(e.text)}</td><td>${N(e.amt)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div></div>`;
+  $("#em").onchange = e => { exM = e.target.value || monthOf(today()); viewExpenses(); };
+  $("#ne").onclick = () => expenseModal();
+  $$("[data-fe]").forEach(b => b.onclick = () => expenseModal({ fixedIdx: +b.dataset.fe }));
+  $$("[data-fd]").forEach(b => b.onclick = () => { if (!confirm("حذف البند الثابت؟")) return; const L = [...fixed]; L.splice(+b.dataset.fd, 1); saveSettings({ fixed: L }).then(viewExpenses); });
+}
+function expenseModal(o = {}) {
+  const fixed = SET().fixed || [], fx = o.fixedIdx !== undefined ? fixed[o.fixedIdx] : null;
+  modal(`<h2>${fx ? "تعديل مصروف ثابت" : "إضافة مصروف"}</h2><form id="xf2" autocomplete="off"><div class="grid g2">
+   <div><label>النوع</label><select name="type"><option value="var">نثري (اتدفع دلوقتي — إعلانات، صيانة…)</option><option value="fixed">ثابت شهرياً (إيجار، فواتير…)</option></select></div>
+   <div><label>البند</label><input name="name" list="exl" value="${esc(fx?.name || "")}" placeholder="مثلاً: إعلانات فيسبوك / إيجار المكتب"><datalist id="exl">${S.accounts.filter(a => a.kind === "expense").map(a => `<option value="${esc(a.name)}">`).join("")}</datalist></div>
+   <div><label>المبلغ (جنيه)</label><input name="amount" inputmode="decimal" value="${fx?.amount || ""}"></div>
+   <div class="vonly"><label>اتدفع من</label>${pickerHTML("from", "", "cash,bank,custody", "الخزنة / البنك / عهدة…")}</div>
+   <div class="vonly"><label>التاريخ</label><input type="date" name="date" value="${today()}"></div>
+   <div class="vonly"><label>بيان</label><input name="note"></div>
+   <div class="fonly"><label class="chk"><input type="checkbox" name="off" ${fx?.off ? "checked" : ""}> موقوف</label></div>
+   <div class="vonly" style="grid-column:1/-1"><label>صورة الفاتورة</label><input type="file" name="img" accept="image/*,application/pdf" multiple></div></div><br>
+   <div class="row"><button type="button" class="btn" id="xs2">حفظ</button><button type="button" class="btn g" id="xc2">إلغاء</button></div></form>`, (m, close) => {
+    const f = $("#xf2", m), q = n => f.querySelector(`[name=${n}]`); bindPickers(f); $("#xc2", m).onclick = close;
+    if (fx) { q("type").value = "fixed"; q("type").disabled = true; }
+    const tg = () => { const v = q("type").value === "var"; $$(".vonly", m).forEach(x => x.style.display = v ? "" : "none"); $$(".fonly", m).forEach(x => x.style.display = v ? "none" : ""); }; q("type").onchange = tg; tg();
+    $("#xs2", m).onclick = async () => {
+      const name = q("name").value.trim(), amount = num(q("amount").value);
+      if (!name || !amount) return toast("اكتب البند والمبلغ");
+      if (q("type").value === "fixed") {
+        const L = [...fixed], item = { name, amount, off: q("off").checked };
+        if (fx) L[o.fixedIdx] = item; else L.push(item);
+        await saveSettings({ fixed: L }); toast("اتحفظ البند الثابت"); close(); viewExpenses(); return;
+      }
+      try { await createPending(f); } catch (e) { return toast(e.message); }
+      const from = pid(q("from")); if (!from) return toast("اختار اتدفع منين");
+      const ex = await ensureAcc(name, "expense"), id = api.newId("transfers"), W = [...ex.W];
+      const d = { from, to: ex.id, amount, cur: "EGP", toCur: "", toAmount: 0, date: q("date").value || today(), note: q("note").value.trim() || name, expense: "var", files: [], createdAt: Date.now(), by: S.email };
+      for (const fl of q("img").files) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(fl), name: fl.name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: fl.name }); }
+      try { d.no = await api.nextNo("tr"); W.push({ col: "transfers", id, data: d }); await api.commit(W); toast(`اتسجل مصروف ${fmt(amount)} — ${name}`); close(); route(true); }
+      catch (e) { toast(e.message); }
+    };
+  });
+}
+
+/* ---------- month closings page ---------- */
+function liveReport(c) { return { ops: c.mf.n, sale: c.mf.sale, cost: c.mf.cost, opsNet: c.mf.net, sal: c.sal, com: c.com, fixT: c.fixT, varExp: c.varExp, P: c.P, fixed: c.fixed, rows: c.rows.map(r => ({ name: r.st.name, scheme: r.st.scheme, done: r.done, pct: r.pct, comm: r.comm, salary: r.salary, total: r.total })), inv: c.iv.inv.map(x => ({ name: x.a.name, avg: x.avg, frac: x.frac, raw: x.raw, max: x.max, pay: x.pay })), comp: c.iv.comp, invPaid: c.iv.paid, company: c.iv.company }; }
+function viewCloses() {
+  const cur = monthOf(today()), live = monthClose(cur, +today().slice(8)), pend = pendingMonths();
+  const done = Object.values(S.meta || {}).filter(x => x.id?.startsWith("close_") && x.status === "done").sort((a, b) => b.m.localeCompare(a.m));
+  $("#view").innerHTML = `<h1>تقفيل الشهور</h1>
+  <div class="card"><p>كل شهر بيتقفل لوحده بعد 12 بالليل آخر يوم فيه، أول ما أي حد يفتح النظام. الأرقام بتتحسب لحد آخر يوم في الشهر بالظبط:</p>
+  <ul class="mut"><li>رواتب الموظفين + الكوميشن بتنزل في حساب كل موظف "له"، وبتتسجل مصروف.</li><li>المصروفات الثابتة بتتسجل، وكل بند بيتحط في حسابه "له" لحد ما تدفعه.</li><li>أرباح المستثمرين بتنزل في حساباتهم "له".</li><li>راتب المدير + صافي أرباح الشركة بينزلوا في حساب المالك.</li><li>الشهر الجديد بيبدأ من الصفر.</li></ul>
+  ${pend.length ? `<p class="warn">شهور خلصت ولسه متقفلتش: ${pend.map(monthName).join("، ")} <button class="btn sm" id="cnow">قفلها دلوقتي</button></p>` : ""}</div>
+  <div class="card"><h2>${monthName(cur)} — تقدير لحد النهارده</h2>${closeTable(liveReport(live))}</div>
+  ${done.map(r => `<div class="card"><div class="row"><h2 style="margin:0">${monthName(r.m)} ✓</h2><span class="mut">اتقفل ${new Date(r.at).toLocaleString("ar-EG")}${r.auto ? " (تلقائي)" : ""}</span><span class="sp"></span><button class="btn g sm" data-pr="${r.m}">طباعة التقرير</button></div><br>${closeTable(r)}</div>`).join("")}`;
+  if ($("#cnow")) $("#cnow").onclick = async e => { e.target.disabled = true; for (const x of pend) await doMonthClose(x, false); };
+  $$("[data-pr]").forEach(b => b.onclick = () => { const r = S.meta["close_" + b.dataset.pr]; doPrint(receiptShell("تقرير تقفيل " + monthName(r.m), r.m, lastDay(r.m), closeTable(r))); });
+}
+function closeTable(r) {
+  const own = (r.rows || []).find(x => x.scheme === "owner");
+  return `<div class="grid g2"><table>
+   <tr><td>عمليات مقفولة</td><td>${r.ops}</td></tr><tr><td>البيع</td><td>${N(r.sale)}</td></tr><tr><td>صافي ربح العمليات</td><td>${N(r.opsNet, "pos")}</td></tr>
+   <tr><td>− الرواتب (شامل المدير)</td><td>${N(r.sal, "neg")}</td></tr><tr><td>− الكوميشن</td><td>${N(r.com, "neg")}</td></tr><tr><td>− المصروفات الثابتة</td><td>${N(r.fixT, "neg")}</td></tr><tr><td>− النثريات</td><td>${N(r.varExp, "neg")}</td></tr>
+   <tr style="font-weight:800"><td>صافي ربح الشهر</td><td class="${r.P < 0 ? "neg" : "pos"}">${N(r.P)}</td></tr>
+   <tr><td>− أرباح المستثمرين</td><td>${N(r.invPaid, "neg")}</td></tr><tr style="font-weight:800"><td>نصيب الشركة</td><td>${N(r.company)}</td></tr>
+   ${own ? `<tr><td>مستحق ${esc(own.name)} (راتب + نصيب الشركة)</td><td><b>${N(own.salary + r.company)}</b></td></tr>` : ""}</table>
+  <div><table><tr><th>الموظف</th><th>ربحه</th><th>النسبة</th><th>كوميشن</th><th>راتب</th><th>المستحق</th></tr>${(r.rows || []).filter(x => x.scheme !== "owner").map(x => `<tr><td>${esc(x.name)}</td><td>${N(x.done)}</td><td>${x.pct}%</td><td>${N(x.comm)}</td><td>${N(x.salary)}</td><td><b>${N(x.total)}</b></td></tr>`).join("")}</table>
+  ${(r.inv || []).length ? `<br><table><tr><th>المستثمر</th><th>متوسط رأس ماله</th><th>حصته</th><th>الحسبة</th><th>الحد</th><th>المستحق</th></tr>${r.inv.map(x => `<tr><td>${esc(x.name)}</td><td>${N(x.avg)}</td><td>${(x.frac * 100).toFixed(1)}%</td><td>${N(x.raw)}</td><td>${N(x.max)}</td><td><b>${N(x.pay)}</b></td></tr>`).join("")}</table>` : ""}
+  ${(r.fixed || []).length ? `<br><table><tr><th>مصروف ثابت</th><th>المبلغ</th></tr>${r.fixed.map(f => `<tr><td>${esc(f.name)}</td><td>${N(f.amount)}</td></tr>`).join("")}</table>` : ""}</div></div>`;
+}
+
 boot();
-if (DEMO) window.__t = { applyAI };
+if (DEMO) window.__t = { applyAI, get doMonthClose() { return doMonthClose; }, get monthClose() { return monthClose; }, S, get api() { return api; } };
