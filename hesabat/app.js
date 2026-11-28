@@ -1336,7 +1336,7 @@ function stampStaff(o) {
   o.staffName = staffBy(o.staffId)?.name || ""; o.custName = accName(o.customer);
 }
 function payroll(m, ops = S.ops, staff = S.staff || []) {
-  const rows = staff.filter(x => !x.off).map(st => {
+  const rows = staff.filter(x => !x.off).sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map(st => {
     let done = 0, exp = 0, n = 0;
     ops.forEach(o => (o.shares || []).forEach(sh => {
       if (sh.sid !== st.id) return;
