@@ -34,7 +34,7 @@ const acc = id => S.accounts.find(a => a.id === id);
 const accName = id => acc(id)?.name || "—";
 
 /* ---------- data layer ---------- */
-let api;
+let api, AIM;
 async function firebaseApi() {
   const V = CFG.sdk || "12.3.0";
   const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
@@ -68,6 +68,21 @@ async function firebaseApi() {
       tx.set(r, { [key]: n, [key + "Y"]: y }, { merge: true });
       return `${key === "tr" ? "T-" : ""}${y}-${String(n).padStart(4, "0")}`;
     }),
+    ai: async parts => {
+      AIM = AIM || await SDK("ai");
+      const names = CFG.aiModels || ["gemini-flash-lite-latest", "gemini-flash-latest"];
+      let last;
+      for (const name of names.slice().reverse()) { // stronger model first for accuracy
+        for (let k = 0; k < 2; k++) {
+          try {
+            const ai = AIM.getAI(app, { backend: new AIM.GoogleAIBackend() });
+            const m = AIM.getGenerativeModel(ai, { model: name, generationConfig: { responseMimeType: "application/json", temperature: 0 } }, { timeout: 60000 });
+            const r = await m.generateContent(parts); return r.response.text();
+          } catch (e) { last = e; const msg = String(e?.message || ""); if (/\[(429|500|503)|overloaded|unavailable|high demand/i.test(msg)) { await new Promise(r => setTimeout(r, 1500 * (k + 1))); continue; } break; }
+        }
+      }
+      throw last;
+    },
     myComms: async email => (await F.getDocs(F.query(F.collection(db, "comms"), F.where("email", "==", email)))).docs.map(d => d.data())
   };
 }
@@ -85,7 +100,8 @@ function demoApi() {
     get: async (col, id) => mem[col][id] ? { id, ...mem[col][id] } : null,
     commit: async list => { const cs = new Set(); list.forEach(o => { o.del ? delete mem[o.col][o.id] : mem[o.col][o.id] = o.merge ? { ...mem[o.col][o.id], ...clean(o.data) } : clean(o.data); cs.add(o.col); }); cs.forEach(fire); },
     nextNo: async key => `${key === "tr" ? "T-" : ""}${new Date().getFullYear()}-${String(++cnt[key]).padStart(4, "0")}`,
-    myComms: async email => Object.values(mem.comms).filter(c => c.email === email)
+    myComms: async email => Object.values(mem.comms).filter(c => c.email === email),
+    ai: async () => { throw new Error("الذكاء الاصطناعي مش شغال في نسخة التجربة"); }
   };
 }
 
@@ -211,8 +227,40 @@ function route() {
 /* ---------- account picker ---------- */
 const accLabel = a => `${a.name}${a.phone ? " — " + a.phone : ""}`;
 function pickerHTML(name, val, kinds, ph = "اختر حساب…") {
-  const a = acc(val);
-  return `<div class="pk" data-kinds="${kinds || ""}"><input name="${name}" list="dl-${kinds || "all"}" data-id="${val || ""}" value="${a ? esc(accLabel(a)) : ""}" placeholder="${ph}" autocomplete="off"></div>`;
+  const a = acc(val), nw = !a && typeof val === "string" && val.startsWith("new:") ? val.slice(4) : "";
+  return `<div class="pk" data-kinds="${kinds || ""}" ${nw ? "data-new" : ""}><input name="${name}" list="dl-${kinds || "all"}" data-id="${a ? a.id : ""}" value="${a ? esc(accLabel(a)) : esc(nw)}" placeholder="${ph}" autocomplete="off"></div>`;
+}
+// find an existing account by typed text / name / phone
+function findAcc(text, phone) {
+  const t = String(text || "").trim(), ph = String(phone || "").replace(/\D/g, "");
+  if (!t && !ph) return null;
+  const norm = x => String(x || "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/\s+/g, " ").trim().toLowerCase();
+  return S.accounts.find(a => accLabel(a) === t) || (ph.length > 6 && S.accounts.find(a => (a.phone || "").replace(/\D/g, "").endsWith(ph.slice(-10))))
+    || S.accounts.find(a => norm(a.name) === norm(t)) || null;
+}
+function guessKind(name, kinds) {
+  const ks = (kinds || "").split(",").filter(Boolean); if (ks.length) return ks[0];
+  if (/عهد/.test(name)) return "custody";
+  if (/بنك|انستا|إنستا|محفظ|فودافون|اتصالات|كاش\s*موبايل|bank|insta/i.test(name)) return "bank";
+  if (/خزن|خزين|كاش|نقد|cash/i.test(name)) return "cash";
+  if (/مصروف|ايجار|إيجار|كهرب|مرتب/.test(name)) return "expense";
+  return "customer";
+}
+// create accounts for every picker in root that has a typed name with no account yet
+async function createPending(root, phoneFor) {
+  const made = {}, W = [];
+  for (const i of $$(".pk input", root)) {
+    const name = i.value.trim(); if (!name || i.dataset.id) continue;
+    const ex = findAcc(name); if (ex) { i.dataset.id = ex.id; continue; }
+    if (!made[name]) {
+      const id = api.newId("accounts"), kind = guessKind(name, i.closest(".pk").dataset.kinds);
+      made[name] = id;
+      const data = { name, phone: (phoneFor && phoneFor(i)) || "", kind, note: "اتعمل تلقائي", openEGP: 0, openSAR: 0, createdAt: Date.now(), by: S.email };
+      W.push({ col: "accounts", id, data }); S.accounts.push({ id, ...data });
+    }
+    i.dataset.id = made[name]; i.closest(".pk").removeAttribute("data-new");
+  }
+  if (W.length) { await api.commit(W); toast(`اتعمل ${W.length} حساب جديد`); }
 }
 function datalists() {
   const sets = { all: "", cust: "customer,company,supplier", sup: "supplier,expense,company,customer", part: "partner,company,supplier,customer" };
@@ -223,11 +271,8 @@ function bindPickers(root) {
   root.addEventListener("change", e => {
     const i = e.target; if (!i.closest(".pk")) return;
     const a = S.accounts.find(a => accLabel(a) === i.value.trim()) || S.accounts.filter(a => a.name === i.value.trim()).slice(0, 1)[0];
-    i.dataset.id = a ? a.id : ""; i.style.borderColor = i.value && !a ? "var(--bad)" : "";
-    if (i.value && !a && confirm(`"${i.value}" مش موجود. تعمل حساب جديد بالاسم ده؟`)) {
-      const ks = i.closest(".pk").dataset.kinds.split(",").filter(Boolean);
-      accountModal({ name: i.value, kind: ks[0] || "customer" }, id => { i.dataset.id = id; i.value = accLabel(acc(id) || { name: i.value }); i.style.borderColor = ""; root.dispatchEvent(new Event("input")); });
-    }
+    i.dataset.id = a ? a.id : "";
+    i.closest(".pk").toggleAttribute("data-new", !!(i.value.trim() && !a));
     root.dispatchEvent(new Event("input"));
   });
 }
@@ -276,7 +321,7 @@ function viewHome() {
   const P = { cash: { EGP: 0, SAR: 0 }, in: { EGP: 0, SAR: 0 }, out: { EGP: 0, SAR: 0 } };
   for (const a of S.accounts) for (const c of ["EGP", "SAR"]) { const v = bal(a.id, c); if (isMoney(a.kind)) P.cash[c] += v; else if (a.kind !== "expense") { if (v > 0) P.in[c] += v; else P.out[c] -= v; } }
   const two = o => `${N(o.EGP)} ج${o.SAR ? `<br>${N(o.SAR)} ر` : ""}`;
-  $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button></div>
+  $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><button class="btn" id="aiH">✨ إدخال بالكلام</button><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button></div>
   <div class="grid g4">
    <div class="stat"><span>صافي ربح الشهر (عمليات مقفولة)</span><b class="pos">${N(sumF(closedM, "net"))} ج</b></div>
    <div class="stat"><span>إجمالي ربح الشهر قبل العمولات</span><b>${N(sumF(closedM, "profit"))} ج</b></div>
@@ -294,7 +339,7 @@ function viewHome() {
    <div class="card"><h2>عمليات مفتوحة</h2>${opsTable(open.slice(0, 8))}</div>
   </div>
   <div class="card"><h2>آخر العمليات</h2>${opsTable([...S.ops].sort(byNew).slice(0, 10))}</div>`;
-  bindRows(); $("#nt").onclick = () => transferModal();
+  bindRows(); $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal();
 }
 const byNew = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.no || "").localeCompare(a.no || "");
 function opsTable(list) {
@@ -334,11 +379,13 @@ function viewOps() {
 /* ---------- op form ---------- */
 function viewOpForm(op) {
   const isNew = !op;
+  if (!op && S.draft) { op = S.draft; S.draft = null; }
   op = op ? structuredClone(op) : { type: "ticket", date: today(), status: "open", details: {}, sales: [{ cur: "EGP" }], costs: [{ cur: "EGP" }], comms: [], pays: [], files: [] };
   const newFiles = []; let removed = [];
+  let closedChk = op.status === "closed" || !!op.aiClosed; delete op.aiClosed;
   const v = $("#view");
   v.innerHTML = `<div id="dls">${datalists()}</div>
-  <div class="row"><h1>${isNew ? "عملية جديدة" : "تعديل عملية " + esc(op.no)}</h1><span class="sp"></span><a class="btn g" href="${isNew ? "#/ops" : "#/op/" + op.id}">إلغاء</a></div>
+  <div class="row"><h1>${isNew ? "عملية جديدة" : "تعديل عملية " + esc(op.no)}</h1><span class="sp"></span>${isNew ? `<button type="button" class="btn o" id="aiB">✨ اكتب العملية بالكلام</button>` : ""}<a class="btn g" href="${isNew ? "#/ops" : "#/op/" + op.id}">إلغاء</a></div>
   <form id="fm" class="layout" autocomplete="off"><div>
    <div class="card"><div class="grid g4">
     <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -358,15 +405,17 @@ function viewOpForm(op) {
   </div>
   <div><div class="card sum" id="sum"></div></div></form>`;
   const fm = $("#fm"); bindPickers(fm);
+  if ($("#aiB")) $("#aiB").onclick = () => aiModal();
+  if (op.aiNote) { $("#fm").insertAdjacentHTML("beforebegin", `<div class="warn">✨ البيانات دي اتملت بالذكاء الاصطناعي — راجعها قبل الحفظ. الأسماء اللي عليها "حساب جديد" هيتعملها حساب تلقائي.${op.aiNote !== true ? "<br>" + esc(op.aiNote) : ""}</div>`); delete op.aiNote; S.dirty = true; }
   const Q = n => fm.querySelector(`[name=${n}]`);
   const lineHTML = (k, l = {}) => {
     const cur = n => `<div><label>العملة</label><select name="cur">${["EGP", "SAR"].map(c => `<option value="${c}" ${(l[n] || "EGP") === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div>`;
     const X = `<button type="button" class="x" title="حذف">✕</button>`;
-    if (k === "sales") return `<div class="ln s" data-k="sales"><div><label>على حساب</label>${pickerHTML("acc", l.acc || pid(Q("customer")), "customer,company,supplier")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
+    if (k === "sales") return `<div class="ln s" data-k="sales"><div><label>على حساب</label>${pickerHTML("acc", l.acc || pid(Q("customer")) || (Q("customer")?.value ? "new:" + Q("customer").value : ""), "customer,company,supplier")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
     if (k === "costs") return `<div class="ln s" data-k="costs"><div><label>المورد</label>${pickerHTML("acc", l.acc, "supplier,expense,company,customer")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div><div><label>بيان</label><input name="note" value="${esc(l.note || "")}"></div>${X}</div>`;
     if (k === "comms") return `<div class="ln c" data-k="comms"><div><label>لمين</label>${pickerHTML("acc", l.acc, "partner,company,supplier,customer")}</div><div><label>نوع العمولة</label><select name="mode">${Object.entries(MODES).map(([m, t]) => `<option value="${m}" ${(l.mode || "profit") === m ? "selected" : ""}>${t}</option>`).join("")}</select></div><div><label>القيمة (% أو مبلغ)</label><input name="value" inputmode="decimal" value="${l.value ?? ""}"></div>${cur("cur")}<div><label>= بالجنيه</label><input name="calc" disabled></div>${X}</div>`;
-    return `<div class="ln p" data-k="pays"><div><label>من حساب</label>${pickerHTML("from", l.from || pid(Q("customer")), "")}</div><div><label>إلى حساب</label>${pickerHTML("to", l.to, "")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div>
-     <div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option>${["EGP", "SAR"].map(c => `<option value="${c}" ${l.toCur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div><div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${l.toAmount ?? ""}" placeholder="لو عملة مختلفة"></div>${X}</div>`;
+    return `<div class="ln p" data-k="pays"><div><label>من حساب</label>${pickerHTML("from", l.from || pid(Q("customer")) || (Q("customer")?.value ? "new:" + Q("customer").value : ""), "")}</div><div><label>إلى حساب</label>${pickerHTML("to", l.to, "")}</div>${cur("cur")}<div><label>المبلغ</label><input name="amount" inputmode="decimal" value="${l.amount ?? ""}"></div>
+     <div><label>يوصل بعملة</label><select name="toCur"><option value="">نفس العملة</option>${["EGP", "SAR"].map(c => `<option value="${c}" ${l.toCur === c ? "selected" : ""}>${CUR[c]}</option>`).join("")}</select></div><div><label>المبلغ الواصل</label><input name="toAmount" inputmode="decimal" value="${l.toAmount || ""}" placeholder="لو عملة مختلفة"></div>${X}</div>`;
   };
   const addLine = (k, l) => { $("#" + k).insertAdjacentHTML("beforeend", lineHTML(k, l)); };
   ["sales", "costs", "comms", "pays"].forEach(k => (op[k] || []).forEach(l => addLine(k, l)));
@@ -397,9 +446,10 @@ function viewOpForm(op) {
      <div class="big"><span>صافي الربح</span>${N(c.net, c.net < 0 ? "neg" : "pos")}</div>
      ${o.customer ? `<div><span>العميل دفع في العملية</span><span>${fmt(paid.EGP)} ج${paid.SAR ? " / " + fmt(paid.SAR) + " ر" : ""}</span></div>` : ""}
      ${c.warn.map(w => `<div class="warn">${w}</div>`).join("")}
-     <br><label style="display:flex;gap:8px;align-items:center;color:var(--tx)"><input type="checkbox" id="cls" style="width:auto" ${op.status === "closed" ? "checked" : ""}> العملية خلصت (اقفلها ونزل الربح)</label><br>
+     <br><label style="display:flex;gap:8px;align-items:center;color:var(--tx)"><input type="checkbox" id="cls" style="width:auto" ${closedChk ? "checked" : ""}> العملية خلصت (اقفلها ونزل الربح)</label><br>
      <button type="button" class="btn" id="save" style="width:100%">حفظ العملية</button>
      <button type="button" class="btn g" id="saveP" style="width:100%;margin-top:8px">حفظ وطباعة إيصال</button>`;
+    $("#cls").onchange = e => { closedChk = e.target.checked; S.dirty = true; };
     $("#save").onclick = () => save(false); $("#saveP").onclick = () => save(true);
   };
   fm.addEventListener("input", () => { S.dirty = true; drawSum(); });
@@ -409,8 +459,9 @@ function viewOpForm(op) {
   });
   // customer -> fill sale lines without account
   Q("customer").addEventListener("change", () => setTimeout(() => {
-    const id = pid(Q("customer")), a = acc(id); if (!id) return;
-    $$("#sales [name=acc]").forEach(i => { if (!i.dataset.id) { i.dataset.id = id; i.value = accLabel(a); } });
+    const id = pid(Q("customer")), a = acc(id), txt = Q("customer").value.trim();
+    if (!id) { if (txt) $$("#sales [name=acc]").forEach(i => { if (!i.dataset.id && !i.value) { i.value = txt; i.closest(".pk").setAttribute("data-new", ""); } }); drawSum(); return; }
+    $$("#sales [name=acc]").forEach(i => { if (!i.dataset.id) { i.dataset.id = id; i.value = accLabel(a); i.closest(".pk").removeAttribute("data-new"); } });
     if (a?.phone && !$("[name=d_mobile]", fm)?.value) { const m = $("[name=d_mobile]", fm); if (m) m.value = a.phone; }
     if (a && !$("[name=d_pax]", fm)?.value && a.kind === "customer") { const p = $("[name=d_pax]", fm); if (p) p.value = a.name; }
     drawSum();
@@ -426,10 +477,9 @@ function viewOpForm(op) {
   let busy = false;
   async function save(print) {
     if (busy) return;
+    try { await createPending(fm, i => i.name === "customer" ? ($("[name=d_mobile]", fm)?.value || "") : ""); } catch (e) { return toast("تعذر إنشاء الحساب: " + e.message); }
     const o = read();
     o.sales = o.sales.filter(l => l.amount); o.costs = o.costs.filter(l => l.amount); o.comms = o.comms.filter(l => l.acc && l.value); o.pays = o.pays.filter(p => p.amount);
-    const bad = [...$$("#fm .pk input")].filter(i => i.value && !i.dataset.id);
-    if (bad.length) { bad[0].focus(); return toast("في حساب مكتوب مش موجود — اختاره من القائمة"); }
     if (!o.customer) return toast("اختار العميل");
     if (!o.sales.length) return toast("اكتب سعر البيع");
     if (o.sales.some(l => !l.acc) || o.costs.some(l => !l.acc)) return toast("كل سطر بيع/تكلفة لازم يكون عليه حساب");
@@ -610,6 +660,77 @@ function viewAcc(id) {
   if ($("#no")) $("#no").onclick = e => { e.preventDefault(); location.hash = "#/op/new"; setTimeout(() => { const i = $("[name=customer]"); if (i) { i.value = accLabel(a); i.dispatchEvent(new Event("change", { bubbles: true })); } }, 50); };
 }
 
+/* ---------- AI entry ---------- */
+function aiModal() {
+  modal(`<h2>✨ إدخال بالكلام</h2>
+  <p class="mut" style="font-size:13px">اكتب العملية أو التحويل زي ما بتقولها، أو ارفع صورة إيصال/تذكرة. مثال:<br>
+  «تذكرة القاهرة جدة لمحمد أحمد 01012345678 PNR KX7P2Q، بعناها 950 ريال بسعر 13.4، اشتريناها من مصر للطيران بـ 11800 جنيه، أحمد ليه 10% من الربح، ودفع 5000 كاش»<br>
+  «حوّل 20000 من البنك لوكيل التأشيرات»</p>
+  <textarea id="aiT" rows="6" placeholder="اكتب هنا…"></textarea><br><br>
+  <label>صورة (اختياري)</label><input type="file" id="aiF" accept="image/*,application/pdf"><br><br>
+  <div class="row"><button class="btn" id="aiGo">املأ البيانات</button><button class="btn g" id="aiX">إلغاء</button><span id="aiS" class="mut"></span></div>`, (m, close) => {
+    $("#aiX", m).onclick = close; $("#aiT", m).focus();
+    $("#aiGo", m).onclick = async () => {
+      const text = $("#aiT", m).value.trim(), file = $("#aiF", m).files[0];
+      if (!text && !file) return toast("اكتب العملية أو ارفع صورة");
+      $("#aiGo", m).disabled = true; $("#aiS", m).textContent = "⏳ جاري القراءة…";
+      try {
+        const parts = [{ text: aiPrompt(text) }];
+        if (file) { const d = await compress(file); parts.push({ inlineData: { mimeType: d.slice(5, d.indexOf(";")), data: d.split(",")[1] } }); }
+        const raw = await api.ai(parts);
+        const j = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim());
+        close(); applyAI(j);
+      } catch (e) { $("#aiS", m).textContent = "❌ " + (e.message || "فشل"); $("#aiGo", m).disabled = false; }
+    };
+  });
+}
+function aiPrompt(text) {
+  const list = S.accounts.slice(0, 600).map(a => `${a.name}|${a.phone || ""}|${a.kind}`).join("\n");
+  return `You are the data-entry assistant of an Egyptian travel agency accounting system (النسيم - إبتاح ترافيل). Today is ${today()}.
+Read the user's Arabic (Egyptian) message and/or the attached image (ticket, visa, hotel voucher, bank/InstaPay receipt) and return ONLY JSON.
+Currencies: "EGP" (جنيه/ج/مصري) or "SAR" (ريال/ر/سعودي). Numbers in western digits.
+Existing accounts (name|phone|kind). When a person/company/treasury in the message matches one of these, use EXACTLY that name; otherwise write the new name as said:
+${list || "(none yet)"}
+Kinds: cash=treasury, bank=bank/wallet, custody=money held by an employee, customer, company=corporate customer, supplier, partner=commission earner, expense.
+Return one of:
+{"kind":"op","type":"ticket|visa|hotel|umrah|other","date":"YYYY-MM-DD","customer":{"name":"","phone":""},
+ "details":{"pax":"","mobile":"","pnr":"","route":"","airline":"","travelDate":"","visaType":"","passport":"","hotel":"","city":"","checkIn":"","checkOut":"","program":"","desc":""},
+ "saleRate":0,"buyRate":0,
+ "sales":[{"account":"<who pays us, default the customer>","cur":"EGP|SAR","amount":0,"note":""}],
+ "costs":[{"account":"<supplier we buy from>","cur":"EGP|SAR","amount":0,"note":""}],
+ "comms":[{"account":"<who gets commission>","mode":"profit|sale|fixed","value":0,"cur":"EGP|SAR"}],
+ "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0,"toCur":"","toAmount":0}],
+ "closed":false,"note":"","unclear":"<Arabic note about anything missing or guessed, empty if none>"}
+or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"note":"","unclear":""}
+Rules: "بعنا/سعر البيع" = sales; "اشترينا/التكلفة/من المورد" = costs; "دفع/حوّل/استلمنا منه" by the customer = pays from customer to the named treasury (default the first cash account in the list). Rate words: "بسعر/المعامل" for SAR: sale rate vs purchase rate; if only one rate is given use it for both. "ليه X%" = commission mode profit unless "من البيع". "خلصت/اتقفلت" = closed true. Omit empty fields and empty arrays.
+Message:
+${text || "(see image)"}`;
+}
+function applyAI(j) {
+  const ref = (name, phone) => { if (!name) return ""; const a = findAcc(name, phone); return a ? a.id : "new:" + String(name).trim(); };
+  const cur = c => c === "SAR" ? "SAR" : "EGP";
+  if (j.kind === "transfer") {
+    const t = { from: ref(j.from), to: ref(j.to), amount: num(j.amount), cur: cur(j.cur), toCur: j.toCur && j.toCur !== j.cur ? cur(j.toCur) : "", toAmount: num(j.toAmount), date: j.date || today(), note: j.note || "" };
+    transferModal(t); if (j.unclear) toast(j.unclear); return;
+  }
+  const custName = j.customer?.name || j.details?.pax || "", custId = ref(custName, j.customer?.phone || j.details?.mobile);
+  const det = {}; Object.entries(j.details || {}).forEach(([k, v]) => { if (v) det[k] = String(v); });
+  if (!det.pax && custName) det.pax = custName; if (!det.mobile && j.customer?.phone) det.mobile = j.customer.phone;
+  S.draft = {
+    type: TYPES[j.type] ? j.type : "other", date: j.date || today(), status: "open", customer: custId, details: det,
+    saleRate: num(j.saleRate) || num(j.buyRate) || "", buyRate: num(j.buyRate) || num(j.saleRate) || "",
+    sales: (j.sales || []).map(l => ({ acc: ref(l.account) || custId, cur: cur(l.cur), amount: num(l.amount), note: l.note || "" })),
+    costs: (j.costs || []).map(l => ({ acc: ref(l.account), cur: cur(l.cur), amount: num(l.amount), note: l.note || "" })),
+    comms: (j.comms || []).map(l => ({ acc: ref(l.account), mode: MODES[l.mode] ? l.mode : "profit", value: num(l.value), cur: cur(l.cur) })),
+    pays: (j.pays || []).map(p => ({ from: ref(p.from) || custId, to: ref(p.to), cur: cur(p.cur), amount: num(p.amount), toCur: p.toCur && p.toCur !== p.cur ? cur(p.toCur) : "", toAmount: num(p.toAmount) })),
+    files: [], note: j.note || "", aiNote: j.unclear || true, aiClosed: !!j.closed
+  };
+  if (!S.draft.sales.length) S.draft.sales = [{ acc: custId, cur: "EGP" }];
+  if (!S.draft.costs.length) S.draft.costs = [{ cur: "EGP" }];
+  S.dirty = false;
+  if (location.hash === "#/op/new") route(); else location.hash = "#/op/new";
+}
+
 /* ---------- transfers ---------- */
 function transferModal(t = {}) {
   modal(`<h2>${t.id ? "تعديل تحويل " + esc(t.no) : "تحويل بين حسابات"}</h2><div id="dls">${datalists()}</div>
@@ -625,8 +746,9 @@ function transferModal(t = {}) {
   </div><br><div class="row"><button type="button" class="btn" id="sv">حفظ</button><button type="button" class="btn g" id="svp">حفظ وطباعة سند</button><button type="button" class="btn g" id="cx">إلغاء</button></div></form>`, (m, close) => {
     const f = $("#tf", m); bindPickers(f); $("#cx", m).onclick = close;
     const save = async print => {
+      try { await createPending(f); } catch (e) { return toast("تعذر إنشاء الحساب: " + e.message); }
       const d = { from: pid(f.from), to: pid(f.to), amount: num(f.amount.value), cur: f.cur.value, toCur: f.toCur.value, toAmount: num(f.toAmount.value), date: f.date.value || today(), note: f.note.value.trim() };
-      if (!d.from || !d.to || d.from === d.to) return toast("اختار حسابين مختلفين من القائمة");
+      if (!d.from || !d.to || d.from === d.to) return toast("اكتب حسابين مختلفين");
       if (!d.amount) return toast("اكتب المبلغ");
       if (d.toCur && d.toCur !== d.cur && !d.toAmount) return toast("اكتب المبلغ الواصل");
       try {
@@ -743,3 +865,4 @@ async function viewMine() {
 }
 
 boot();
+if (DEMO) window.__t = { applyAI };
