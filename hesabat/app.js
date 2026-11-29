@@ -216,6 +216,9 @@ function buildNav() {
     ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
+  $("#mnu").onclick = e => { e.stopPropagation(); $("#hdr").classList.toggle("open"); };
+  $("#nav").onclick = () => $("#hdr").classList.remove("open");
+  document.addEventListener("click", e => { if (!e.target.closest("#hdr")) $("#hdr").classList.remove("open"); });
 }
 function refresh() {
   // re-render read-only pages when data changes; never wipe an open form
@@ -228,6 +231,7 @@ function route() {
   const h = location.hash.replace(/^#\/?/, "") || (S.role === "full" ? (innerWidth < 700 ? "m" : "home") : S.staffId ? "me" : "mine");
   document.body.classList.toggle("mob", h === "m" || (h === "open" && innerWidth < 700));
   $$("#nav a").forEach(a => a.classList.toggle("on", h === a.dataset.h || h.startsWith(a.dataset.h + "/") && a.dataset.h !== "op/new"));
+  $("#hdr")?.classList.remove("open"); const cur = $("#nav a.on"); if ($("#ptitle")) $("#ptitle").textContent = cur ? cur.textContent : "";
   const [p, id, sub] = h.split("/");
   if (S.role !== "full") return S.staffId ? viewMe() : viewMine();
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) { $("#view").innerHTML = `<p class="mut">جاري تحميل البيانات…</p>`; return; }
