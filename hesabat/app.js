@@ -16,7 +16,7 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).
 const clean = o => JSON.parse(JSON.stringify(o));
 const CUR = { EGP: "جنيه", SAR: "ريال" };
 const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات", investor: "مستثمر", equity: "حقوق ملكية / المالك" };
-const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى" };
+const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة/عجز المحل" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
 const DETAILS = {
   ticket: [["pax", "اسم المسافر"], ["mobile", "موبايل المسافر"], ["pnr", "PNR"], ["route", "خط السير"], ["airline", "شركة الطيران"], ["travelDate", "تاريخ السفر", "date"]],
@@ -24,7 +24,8 @@ const DETAILS = {
   hotel: [["pax", "اسم النزيل"], ["mobile", "الموبايل"], ["hotel", "الفندق"], ["city", "المدينة"], ["checkIn", "دخول", "date"], ["checkOut", "خروج", "date"]],
   umrah: [["pax", "الاسم"], ["mobile", "الموبايل"], ["program", "البرنامج"], ["travelDate", "تاريخ السفر", "date"]],
   fx: [["fxAmount", "المبلغ المحوّل"], ["buyRate", "سعر الشراء"], ["sellRate", "سعر البيع"], ["desc", "بيان"]],
-  other: [["pax", "الاسم"], ["mobile", "الموبايل"], ["desc", "الوصف"]]
+  other: [["pax", "الاسم"], ["mobile", "الموبايل"], ["desc", "الوصف"]],
+  shop: [["desc", "البيان"]]
 };
 let toastT;
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); }
@@ -95,11 +96,12 @@ async function firebaseApi() {
       }
       throw last;
     },
-    myComms: async email => (await F.getDocs(F.query(F.collection(db, "comms"), F.where("email", "==", email)))).docs.map(d => d.data())
+    myComms: async email => (await F.getDocs(F.query(F.collection(db, "comms"), F.where("email", "==", email)))).docs.map(d => d.data()),
+    recent: async (col, field, n) => (await F.getDocs(F.query(F.collection(db, col), F.orderBy(field, "desc"), F.limit(n)))).docs.map(d => ({ id: d.id, ...d.data() }))
   };
 }
 function demoApi() {
-  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {}, closings: {}, snapshots: {}, staff: {} }, L = {};
+  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {}, closings: {}, snapshots: {}, staff: {}, accLog: {}, accBackups: {} }, L = {};
   const fire = col => (L[col] || []).forEach(cb => cb(Object.entries(mem[col]).map(([id, d]) => ({ id, ...d }))));
   let seq = 0, cnt = { op: 0, tr: 0 };
   const seed = [["c1", "الخزينة - كاش", "cash"], ["b1", "إنستاباي / بنك", "bank"], ["s1", "مصر للطيران", "supplier"], ["s2", "وكيل التأشيرات - الرياض", "supplier"], ["p1", "أحمد (موظف)", "partner"], ["u1", "عهدة أحمد", "custody"], ["k1", "محمد علي", "customer", "01001234567"], ["k2", "شركة الأمل للمقاولات", "company", "0225551234"]];
@@ -109,13 +111,14 @@ function demoApi() {
     login: async () => { }, logout: async () => location.reload(),
     watch: (col, cb) => { (L[col] = L[col] || []).push(cb); setTimeout(() => fire(col), 10); },
     list: async col => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })),
-    query: async (col, field, val, op = "==") => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })).filter(d => op === "array-contains" ? (d[field] || []).includes(val) : d[field] === val),
+    query: async (col, field, val, op = "==") => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })).filter(d => op === "array-contains" ? (d[field] || []).includes(val) : op === ">=" ? d[field] >= val : d[field] === val),
     newId: () => "d" + (++seq) + Math.random().toString(36).slice(2, 6),
     get: async (col, id) => mem[col][id] ? { id, ...mem[col][id] } : null,
     commit: async list => { const cs = new Set(); list.forEach(o => { o.del ? delete mem[o.col][o.id] : mem[o.col][o.id] = o.merge ? { ...mem[o.col][o.id], ...clean(o.data) } : clean(o.data); cs.add(o.col); }); cs.forEach(fire); },
     claim: async (col, id, data) => { if (mem[col][id]) return false; mem[col][id] = data; return true; },
     nextNo: async key => `${key === "tr" ? "T-" : ""}${new Date().getFullYear()}-${String(++cnt[key]).padStart(4, "0")}`,
     myComms: async email => Object.values(mem.comms).filter(c => c.email === email),
+    recent: async (col, field, n) => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })).sort((a, b) => (b[field] || 0) - (a[field] || 0)).slice(0, n),
     ai: async () => { throw new Error("الذكاء الاصطناعي مش شغال في نسخة التجربة"); }
   };
 }
@@ -178,7 +181,7 @@ function balTxt(v, kind) {
 
 /* ---------- boot ---------- */
 async function boot() {
-  try { api = DEMO ? demoApi() : await firebaseApi(); }
+  try { api = DEMO ? demoApi() : await firebaseApi(); wrapAudit(api); }
   catch (e) { $("#view").innerHTML = `<div class="login card"><p>تعذر تحميل النظام. تأكد من الإنترنت وحدث الصفحة.</p></div>`; return; }
   api.onAuth(async u => {
     S.user = u; S.email = (u?.email || "").toLowerCase();
@@ -213,7 +216,7 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
   $("#mnu").onclick = e => { e.stopPropagation(); $("#hdr").classList.toggle("open"); };
@@ -223,7 +226,7 @@ function buildNav() {
 function refresh() {
   // re-render read-only pages when data changes; never wipe an open form
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) return;
-  if (!S.loaded) { S.loaded = true; setTimeout(saveSnapshot, 4000); setTimeout(() => autoClose().catch(() => { }), 6000); return route(); }
+  if (!S.loaded) { S.loaded = true; setTimeout(saveSnapshot, 4000); setTimeout(() => autoClose().catch(() => { }), 6000); setTimeout(() => autoBackup().catch(() => { }), 20000); return route(); }
   if (S.dirty || /\/(new|edit)$/.test(location.hash)) return refreshPickers();
   route(true);
 }
@@ -254,6 +257,9 @@ function route() {
   else if (p === "closes") viewCloses();
   else if (p === "close") viewClose();
   else if (p === "users") viewUsers();
+  else if (p === "daily") viewDaily();
+  else if (p === "log") { if (!arguments[0]) LOGS = null; viewLog(); }
+  else if (p === "backup") { if (!arguments[0]) viewBackups(); }
   else viewHome();
   if (arguments[0]) scrollTo(0, y);
 }
@@ -451,7 +457,7 @@ function viewHome() {
   const cur = monthFigures(m, E), prev = monthFigures(prevMonth(m), E);
   const two = o => `${N(o.EGP)} ج${o.SAR ? `<br><small>${N(o.SAR)} ر</small>` : ""}`;
   const AL = alerts(B, L);
-  $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><button class="btn" id="aiH">✨ إدخال بالكلام</button><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button><button class="btn g" id="nx">💱 تحويل عملة</button><button class="btn g" id="ne">📝 قيد عليه/له</button></div>
+  $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><button class="btn" id="aiH">✨ إدخال بالكلام</button><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button><button class="btn g" id="nx">💱 تحويل عملة</button><button class="btn g" id="ne">📝 قيد عليه/له</button><button class="btn g" id="nsh">🏪 زيادة/عجز المحل</button></div>
   ${AL.length ? `<div class="card alerts"><h2>تنبيهات</h2>${AL.map(a => `<div>${a}</div>`).join("")}</div>` : ""}
   <div class="card"><div class="row"><h2 style="margin:0">المركز المالي دلوقتي</h2><span class="sp"></span><label style="margin:0">سعر الريال للتقارير</label><input id="rate" style="width:100px" inputmode="decimal" value="${rate || ""}"><button class="btn sm g" id="rateS">حفظ</button></div><br>
    <div class="tabs" id="pcm" style="margin:10px 0">${[["all", "الكل بالجنيه"], ["EGP", "جنيه بس"], ["SAR", "ريال بس"]].map(([k, t]) => `<button data-m="${k}" class="${posMode() === k ? "on" : ""}">${t}</button>`).join("")}</div>
@@ -487,7 +493,7 @@ function viewHome() {
   }).join("")}</div>
   <div class="card"><h2>آخر العمليات</h2>${opsTable([...S.ops].sort(byNew).slice(0, 10))}</div>`;
   bindRows(); $("#pcm").onclick = e => { const b = e.target.closest("button"); if (!b) return; try { localStorage.setItem("posMode", b.dataset.m); } catch (er) { } S.posMode = b.dataset.m; viewHome(); };
-  $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal(); $("#nx").onclick = () => fxModal(); $("#ne").onclick = () => entryModal();
+  $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal(); $("#nx").onclick = () => fxModal(); $("#ne").onclick = () => entryModal(); $("#nsh").onclick = () => shopModal();
   $("#rateS").onclick = () => { const v = num($("#rate").value); if (!v) return toast("اكتب سعر الريال"); saveSettings({ sarRate: v }).then(() => { toast("تم حفظ سعر الريال"); viewHome(); }).catch(e => toast(e.message)); };
 }
 const byNew = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.no || "").localeCompare(a.no || "");
@@ -562,7 +568,7 @@ function viewOpForm(op) {
   <div class="row"><h1>${isNew ? "عملية جديدة" : "تعديل عملية " + esc(op.no)}</h1><span class="sp"></span>${isNew ? `<button type="button" class="btn o" id="aiB">✨ اكتب العملية بالكلام</button>` : ""}<a class="btn g" href="${isNew ? "#/ops" : "#/op/" + op.id}">إلغاء</a></div>
   <form id="fm" class="layout" autocomplete="off"><div>
    <div class="card"><div class="grid g4">
-    <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).filter(([k]) => k !== "shop" || op.type === "shop").map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div><label>التاريخ</label><input type="date" name="date" value="${esc(op.date)}"></div>
     <div style="grid-column:span 2"><label>العميل (اسم أو موبايل) — مش موجود؟ اكتب الاسم وهيتعمل حساب</label>${pickerHTML("customer", op.customer, "customer,company,supplier", "ابحث باسم العميل أو رقمه…")}</div>
    </div><br><div class="grid g4" id="det"></div></div>
@@ -662,7 +668,7 @@ function viewOpForm(op) {
     try { await createPending(fm, i => i.name === "customer" ? ($("[name=d_mobile]", fm)?.value || "") : ""); } catch (e) { return toast("تعذر إنشاء الحساب: " + e.message); }
     const o = read();
     o.sales = o.sales.filter(l => l.amount); o.costs = o.costs.filter(l => l.amount); o.comms = o.comms.filter(l => l.acc && l.value); o.pays = o.pays.filter(p => p.amount);
-    if (!o.customer) return toast("اختار العميل");
+    if (!o.customer && o.type !== "shop") return toast("اختار العميل");
     if (!o.sales.length) return toast("اكتب سعر البيع");
     if (o.sales.some(l => !l.acc) || o.costs.some(l => !l.acc)) return toast("كل سطر بيع/تكلفة لازم يكون عليه حساب");
     if (o.pays.some(p => !p.from || !p.to || p.from === p.to)) return toast("التحويل لازم يكون من حساب إلى حساب مختلف");
@@ -890,7 +896,7 @@ function sendMsgModal(x, phone) {
 }
 function viewCollect() {
   const B = balances(), L = lastMoves(), rate = sarRate();
-  $("#view").innerHTML = `<div class="row"><h1>التحصيل — اللي عليهم فلوس</h1><span class="sp"></span><button class="btn g" id="etpl">✏️ تعديل رسالة المطالبة</button></div>
+  $("#view").innerHTML = `<div class="row"><h1>التحصيل — اللي عليهم فلوس</h1><span class="sp"></span><a class="btn g" href="#/reports" onclick="window.__repTab='aging'">⏳ أعمار الديون</a><button class="btn g" id="etpl">✏️ تعديل رسالة المطالبة</button></div>
   <div class="card row"><input id="q" style="flex:1;min-width:200px" placeholder="بحث بالاسم أو الموبايل…" value="${esc(colF.q)}">
   <div><label>بدون حركة من</label><select id="d" style="width:auto"><option value="0">أي مدة</option><option value="7">أكتر من 7 أيام</option><option value="15">أكتر من 15 يوم</option><option value="30">أكتر من 30 يوم</option><option value="90">أكتر من 3 شهور</option></select></div></div><div id="res"></div>`;
   $("#d").value = colF.d;
@@ -904,8 +910,9 @@ function viewCollect() {
     $("#res").innerHTML = `<div class="grid g4"><div class="stat"><span>عدد الحسابات</span><b>${list.length}</b></div><div class="stat"><span>إجمالي المطلوب تحصيله</span><b class="neg">${N(tE)} ج${tS ? `<br><small>${N(tS)} ر</small>` : ""}</b></div></div><br>
     ${list.length ? `<div class="tw"><table><tr><th>الاسم</th><th>الموبايل</th><th>عليه جنيه</th><th>عليه ريال</th><th>آخر حركة</th><th>من كام يوم</th><th></th></tr>
     ${list.map((x, i) => { const ph = x.a.phone || (x.a.name.match(/(\+?\d[\d\s]{8,})/) || [])[1] || ""; const w = waLink(ph, "x"); x.ph = ph;
-      return `<tr class="cl" data-a="${x.a.id}"><td><b>${esc(x.a.name)}</b></td><td class="n">${esc(x.a.phone || "")}</td><td>${N(x.E, "neg")}</td><td>${x.Sr ? N(x.Sr, "neg") : ""}</td><td class="n">${esc(x.last || "")}</td><td><span class="tag ${x.d > 30 ? "late" : x.d > 15 ? "open" : "closed"}">${x.d === 9999 ? "—" : x.d + " يوم"}</span></td><td>${w ? `<button class="btn sm" style="background:#25d366" data-wa="${i}">واتساب</button>` : `<span class="mut" style="font-size:12px">مفيش رقم</span>`}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">مفيش حد عليه فلوس بالفلتر ده</p>`}`;
+      return `<tr class="cl" data-a="${x.a.id}"><td><b>${esc(x.a.name)}</b></td><td class="n">${esc(x.a.phone || "")}</td><td>${N(x.E, "neg")}</td><td>${x.Sr ? N(x.Sr, "neg") : ""}</td><td class="n">${esc(x.last || "")}</td><td><span class="tag ${x.d > 30 ? "late" : x.d > 15 ? "open" : "closed"}">${x.d === 9999 ? "—" : x.d + " يوم"}</span></td><td>${w ? `<button class="btn sm" style="background:#25d366" data-wa="${i}">مطالبة</button> <button class="btn sm g" data-ws="${i}">كشف</button>` : `<span class="mut" style="font-size:12px">مفيش رقم</span>`}</td></tr>`; }).join("")}</table></div>` : `<p class="mut">مفيش حد عليه فلوس بالفلتر ده</p>`}`;
     bindRows($("#res")); $$("#res [data-wa]").forEach(b => b.onclick = e => { e.stopPropagation(); const x = list[+b.dataset.wa]; sendMsgModal(x, x.ph); });
+    $$("#res [data-ws]").forEach(b => b.onclick = e => { e.stopPropagation(); waStatement(list[+b.dataset.ws].a); });
   };
   $("#q").oninput = run; $("#d").onchange = run; $("#etpl").onclick = collectTplModal; run();
 }
@@ -920,9 +927,11 @@ function viewClose() {
   <div class="tw"><table id="ct"><tr><th>الحساب</th><th>المحسوب جنيه</th><th>الفعلي جنيه</th><th>الفرق</th><th>المحسوب ريال</th><th>الفعلي ريال</th><th>الفرق</th></tr>
   ${money.map(a => { const p = prev?.items?.find(i => i.acc === a.id) || {}; return `<tr data-id="${a.id}"><td><b>${esc(a.name)}</b><br><small class="mut">${KINDS[a.kind]}</small></td><td>${N(B[a.id]?.EGP || 0)}</td><td><input class="aE" inputmode="decimal" value="${p.actE ?? ""}" placeholder="${fmt(B[a.id]?.EGP || 0)}"></td><td class="dE"></td><td>${N(B[a.id]?.SAR || 0)}</td><td><input class="aS" inputmode="decimal" value="${p.actS ?? ""}" placeholder="${fmt(B[a.id]?.SAR || 0)}"></td><td class="dS"></td></tr>`; }).join("")}
   <tr><th>الإجمالي</th><th id="tsE"></th><th id="taE"></th><th id="tdE"></th><th id="tsS"></th><th id="taS"></th><th id="tdS"></th></tr></table></div><br>
-  <label>ملاحظات</label><input id="cn" value="${esc(prev?.note || "")}"><br><br><button class="btn" id="cs">حفظ التقفيل</button> <span class="mut">${prev ? "اتعمل تقفيل النهارده بواسطة " + esc(prev.by || "") + " — الحفظ هيحدثه" : ""}</span></div>`
+  <div id="shd"></div><label>ملاحظات</label><input id="cn" value="${esc(prev?.note || "")}"><br><br><button class="btn" id="cs">حفظ التقفيل</button> <span class="mut">${prev ? "اتعمل تقفيل النهارده بواسطة " + esc(prev.by || "") + " — الحفظ هيحدثه" : ""}</span></div>`
     : `<div class="card"><p>مفيش حسابات خزنة أو بنك أو عهدة لسه. روح "الحسابات" وحدد الحسابات دي وغيّر نوعها.</p></div>`}
+  ${shopCard()}
   <div class="card"><h2>آخر التقفيلات</h2>${hist.length ? `<table><tr><th>اليوم</th><th>المحسوب ج</th><th>الفعلي ج</th><th>الفرق ج</th><th>الفرق ر</th><th>بواسطة</th><th>ملاحظات</th></tr>${hist.map(c => `<tr><td class="n">${esc(c.id)}</td><td>${N(c.sysE)}</td><td>${N(c.actE)}</td><td>${N(c.diffE, c.diffE < 0 ? "neg" : c.diffE > 0 ? "pos" : "")}</td><td>${N(c.diffS, c.diffS < 0 ? "neg" : c.diffS > 0 ? "pos" : "")}</td><td>${esc((c.by || "").split("@")[0])}</td><td>${esc(c.note || "")}</td></tr>`).join("")}</table>` : `<p class="mut">لسه مفيش تقفيلات</p>`}</div>`;
+  bindRows(); $("#shN").onclick = () => shopModal();
   if (!money.length) return;
   const calc = () => {
     const T = { sE: 0, aE: 0, sS: 0, aS: 0 }, items = [];
@@ -937,6 +946,9 @@ function viewClose() {
     });
     $("#tsE").innerHTML = N(T.sE); $("#taE").innerHTML = N(T.aE); $("#tdE").innerHTML = N(T.aE - T.sE, T.aE < T.sE ? "neg" : "pos");
     $("#tsS").innerHTML = N(T.sS); $("#taS").innerHTML = N(T.aS); $("#tdS").innerHTML = N(T.aS - T.sS, T.aS < T.sS ? "neg" : "pos");
+    const dif = items.flatMap(i => [["EGP", i.diffE], ["SAR", i.diffS]].filter(([, d]) => Math.abs(d) > 0.009).map(([cur, d]) => ({ acc: i.acc, name: i.name, cur, d })));
+    $("#shd").innerHTML = dif.length ? `<p class="mut" style="margin:10px 0 4px">لو الفرق ده زيادة أو عجز من شغل المحل (عمولات تحويلات / فودافون كاش…) سجّله عشان ينزل في تارجت مدير المحل والخزنة تتظبط:</p><div class="row">${dif.map((x, k) => `<button type="button" class="btn g sm" data-sh="${k}">🏪 ${esc(x.name)}: ${x.d > 0 ? "زيادة" : "عجز"} ${fmt(Math.abs(x.d))} ${x.cur === "SAR" ? "ر" : "ج"}</button>`).join("")}</div><br>` : "";
+    $$("#shd [data-sh]").forEach(b => b.onclick = () => { const x = dif[+b.dataset.sh]; shopModal({ acc: x.acc, amount: x.d, cur: x.cur, note: "فرق تقفيل الخزنة " + today() }); });
     return { items, sysE: r2(T.sE), actE: r2(T.aE), diffE: r2(T.aE - T.sE), sysS: r2(T.sS), actS: r2(T.aS), diffS: r2(T.aS - T.sS) };
   };
   $("#ct").addEventListener("input", calc); calc();
@@ -950,11 +962,12 @@ function viewClose() {
 /* ---------- reports ---------- */
 let repTab = "month";
 function viewReports() {
-  const tabs = [["month", "ملخص الشهر"], ["year", "آخر 12 شهر"], ["top", "أكبر العملاء"], ["past", "المركز المالي السابق"], ["range", "فترة مخصصة"]];
+  const tabs = [["month", "ملخص الشهر"], ["year", "آخر 12 شهر"], ["top", "أكبر العملاء"], ["past", "المركز المالي السابق"], ["range", "فترة مخصصة"], ["aging", "⏳ أعمار الديون"]];
+  if (window.__repTab) { repTab = window.__repTab; window.__repTab = null; }
   $("#view").innerHTML = `<h1>التقارير</h1><div class="tabs" id="rt">${tabs.map(([k, t]) => `<button data-k="${k}" class="${repTab === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="rb"></div>`;
   $("#rt").onclick = e => { const b = e.target.closest("button"); if (!b) return; repTab = b.dataset.k; viewReports(); };
   const el = $("#rb");
-  if (repTab === "month") repMonth(el); else if (repTab === "year") repYear(el); else if (repTab === "top") repTop(el); else if (repTab === "past") repPast(el); else rangeReport(el);
+  if (repTab === "month") repMonth(el); else if (repTab === "year") repYear(el); else if (repTab === "top") repTop(el); else if (repTab === "past") repPast(el); else if (repTab === "aging") repAging(el); else rangeReport(el);
 }
 let repM = null;
 function repMonth(el) {
@@ -1043,7 +1056,7 @@ function viewAcc(id) {
   const isC = a.kind === "customer" || a.kind === "company" || a.kind === "supplier";
   const spent = myOps.reduce((s, o) => (s.EGP += o.calc?.cost?.EGP || 0, s.SAR += o.calc?.cost?.SAR || 0, s), { EGP: 0, SAR: 0 });
   $("#view").innerHTML = `<div class="row"><h1>${esc(a.name)}</h1><span class="tag open">${KINDS[a.kind]}</span><span class="n mut">${esc(a.phone || "")}</span><span class="sp"></span>
-   <button class="btn g" id="ed">تعديل</button><button class="btn" id="nt">تحويل</button><button class="btn g" id="ne">📝 قيد عليه/له</button>${isC ? `<a class="btn o" href="#/op/new" id="no">+ عملية لهذا العميل</a>` : ""}<button class="btn g" id="ps">طباعة كشف حساب</button></div>
+   <button class="btn g" id="ed">تعديل</button><button class="btn" id="nt">تحويل</button><button class="btn g" id="ne">📝 قيد عليه/له</button>${isC ? `<a class="btn o" href="#/op/new" id="no">+ عملية لهذا العميل</a>` : ""}<button class="btn g" id="ps">طباعة كشف حساب</button><button class="btn" id="wst" style="background:#25d366">📤 كشف واتساب</button></div>
   <div class="grid g4">
    <div class="stat"><span>الرصيد جنيه</span><b>${balTxt(r2(bE), a.kind)}</b></div><div class="stat"><span>الرصيد ريال</span><b>${balTxt(r2(bS), a.kind)}</b></div>
    ${isC ? `<div class="stat"><span>إجمالي عملياته (بيع)</span><b>${N(sum("EGP", e => e.kind === "sale"))} ج ${sum("SAR", e => e.kind === "sale") ? " / " + fmt(sum("SAR", e => e.kind === "sale")) + " ر" : ""}</b></div>
@@ -1057,7 +1070,7 @@ function viewAcc(id) {
   ${rows.map(r => `<tr ${r.opId ? `class="cl" data-o="${r.opId}"` : ""}><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td><td>${r.cur === "EGP" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${r.cur === "SAR" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد حركات</p>`}</div>`;
   bindRows();
   $("#ed").onclick = () => accountModal(a);
-  $("#ps").onclick = () => printStatement(a, rows, { EGP: r2(bE), SAR: r2(bS) });
+  $("#ps").onclick = () => printStatement(a, rows, { EGP: r2(bE), SAR: r2(bS) }); $("#wst").onclick = () => waStatement(a);
   $("#nt").onclick = () => transferModal(isC ? { from: id } : { to: id }); $("#ne").onclick = () => entryModal({ acc: id });
   if ($("#no")) $("#no").onclick = e => { e.preventDefault(); location.hash = "#/op/new"; setTimeout(() => { const i = $("[name=customer]"); if (i) { i.value = accLabel(a); i.dispatchEvent(new Event("change", { bubbles: true })); } }, 50); };
 }
@@ -1487,7 +1500,8 @@ function payroll(m, ops = S.ops, staff = S.staff || []) {
     const pct = st.scheme === "owner" ? 0 : st.scheme === "flat" ? num(st.flatRate) : tierPct(done);
     const comm = r2(Math.max(0, done) * pct / 100), salary = num(st.salary);
     const next = st.scheme === "tier" ? TIERS.slice().reverse().find(([t]) => done < t) : null;
-    return { st, done: r2(done), exp: r2(exp), n, pct, comm, salary, total: r2(salary + comm), next };
+    const adjs = (st.adj || []).filter(x => x.m === m), adjT = r2(adjs.reduce((s, x) => s + num(x.amount), 0));
+    return { st, done: r2(done), exp: r2(exp), n, pct, comm, salary, adjT, adjs, total: r2(salary + comm + adjT), next };
   });
   return rows;
 }
@@ -1504,24 +1518,25 @@ function viewStaff() {
   }
   const rows = payroll(stM), E = entries(), mf = monthFigures(stM, E), SB = balances();
   const owner = rows.find(r => r.st.scheme === "owner");
-  const salaries = r2(rows.reduce((s, r) => s + r.salary, 0)), comms = r2(rows.reduce((s, r) => s + r.comm, 0));
+  const salaries = r2(rows.reduce((s, r) => s + r.salary, 0)), comms = r2(rows.reduce((s, r) => s + r.comm, 0)), adjs = r2(rows.reduce((s, r) => s + r.adjT, 0));
   const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM && !o.staffId).reduce((s, o) => s + (o.calc?.net || 0), 0));
   const mc = monthClose(stM), companyNet = mc.iv.company;
   $("#view").innerHTML = `<div class="row"><h1>الموظفين والأرباح</h1><span class="sp"></span><input type="month" id="sm" value="${stM}" style="width:auto"><button class="btn o" id="ns">+ موظف</button></div>
-  <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th>حساب العمولة</th><th>العهدة معاه</th><th></th></tr>
+  <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>مكافأة / خصم</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th>حساب العمولة</th><th>العهدة معاه</th><th></th></tr>
   ${rows.map(r => `<tr class="cl" data-st="${r.st.id}"><td><b>${esc(r.st.name)}</b>${r.st.email ? `<br><small class="mut" dir="ltr">${esc(r.st.email)}</small>` : ""}</td><td><small>${schemeTxt(r.st)}</small></td><td>${N(r.done)} <small class="mut">(${r.n})</small></td><td class="mut">${N(r.exp)}</td>
-   <td>${r.st.scheme === "owner" ? "—" : r.pct + "%"}</td><td>${N(r.comm, "pos")}</td><td>${N(r.salary)}</td><td><b>${r.st.scheme === "owner" ? N(r.salary + Math.max(0, companyNet)) : N(r.total)}</b></td>
+   <td>${r.st.scheme === "owner" ? "—" : r.pct + "%"}</td><td>${N(r.comm, "pos")}</td><td><button class="btn g sm" data-adj="${r.st.id}" title="مكافأة / خصم">${r.adjT ? N(r.adjT, r.adjT < 0 ? "neg" : "pos") : "±"}</button></td><td>${N(r.salary)}</td><td><b>${r.st.scheme === "owner" ? N(r.salary + r.adjT + Math.max(0, companyNet)) : N(r.total)}</b></td>
    <td><small class="mut">${r.next ? `فاضل ${fmt(r.next[0] - r.done)} للـ ${r.next[1]}%` : r.st.scheme === "tier" ? "أعلى شريحة ✓" : ""}</small></td>
    <td>${r.st.accId && acc(r.st.accId) ? `<a href="#/acc/${r.st.accId}" onclick="event.stopPropagation()">${esc(accName(r.st.accId))}</a><br>${balTxt(SB[r.st.accId]?.EGP || 0, "partner")}` : `<span class="mut">—</span>`}</td>
    <td>${(r.st.custodyIds || []).filter(acc).map(id => `<a href="#/acc/${id}" onclick="event.stopPropagation()">${esc(accName(id))}</a>: ${N(SB[id]?.EGP || 0)}`).join("<br>") || `<span class="mut">—</span>`}</td>
    <td><button class="btn g sm" data-e="${r.st.id}">تعديل</button></td></tr>`).join("")}
-  <tr><th colspan="2">الإجمالي</th><th>${N(rows.reduce((s, r) => s + r.done, 0))}</th><th>${N(rows.reduce((s, r) => s + r.exp, 0))}</th><th></th><th>${N(comms)}</th><th>${N(salaries)}</th><th>${N(salaries + comms)}</th><th colspan="4"></th></tr></table></div>
+  <tr><th colspan="2">الإجمالي</th><th>${N(rows.reduce((s, r) => s + r.done, 0))}</th><th>${N(rows.reduce((s, r) => s + r.exp, 0))}</th><th></th><th>${N(comms)}</th><th>${N(adjs)}</th><th>${N(salaries)}</th><th>${N(salaries + comms + adjs)}</th><th colspan="4"></th></tr></table></div>
   <div class="grid g2">
    <div class="card"><h2>صافي الشركة — ${monthName(stM)}</h2><table>
     <tr><td>صافي ربح العمليات المقفولة</td><td>${N(mf.net, "pos")}</td></tr>
     ${unassigned ? `<tr><td class="mut">منها عمليات من غير موظف</td><td class="mut">${N(unassigned)}</td></tr>` : ""}
     <tr><td>− الرواتب الثابتة (شامل المدير)</td><td>${N(salaries, "neg")}</td></tr>
     <tr><td>− عمولات الموظفين</td><td>${N(comms, "neg")}</td></tr>
+    ${adjs ? `<tr><td>${adjs > 0 ? "− مكافآت" : "+ خصومات"} الموظفين</td><td>${N(-adjs, adjs > 0 ? "neg" : "pos")}</td></tr>` : ""}
     <tr><td>− المصروفات الثابتة</td><td>${N(mc.fixT, "neg")}</td></tr>
     <tr><td>− النثريات</td><td>${N(mf.exp, "neg")}</td></tr>
     <tr><td>− أرباح المستثمرين</td><td>${N(mc.iv.paid, "neg")}</td></tr>
@@ -1533,6 +1548,7 @@ function viewStaff() {
   $("#sm").onchange = e => { stM = e.target.value || monthOf(today()); viewStaff(); };
   $("#ns").onclick = () => staffModal({ scheme: "tier", salary: 3500 });
   $$("[data-e]").forEach(b => b.onclick = e => { e.stopPropagation(); staffModal(staffBy(b.dataset.e)); });
+  $$("[data-adj]").forEach(b => b.onclick = e => { e.stopPropagation(); adjModal(staffBy(b.dataset.adj), stM); });
   $$("tr[data-st]").forEach(r => r.onclick = () => staffDetail(r.dataset.st));
 }
 function staffDetail(sid) {
@@ -1591,7 +1607,8 @@ async function viewMe() {
   <div class="grid g4">
    <div class="stat"><span>ربح عملياتك المقفولة — ${monthName(meM)}</span><b class="pos">${N(r.done)} ج</b><small class="mut">${r.n} عملية</small></div>
    <div class="stat"><span>نسبة عمولتك</span><b>${me.scheme === "owner" ? "—" : r.pct + "%"}</b><small class="mut">${r.next ? `فاضلك ${fmt(r.next[0] - r.done)} ج وتوصل ${r.next[1]}%` : me.scheme === "tier" ? "وصلت أعلى شريحة 👏" : schemeTxt(me)}</small></div>
-   <div class="stat"><span>عمولتك</span><b class="pos">${N(r.comm)} ج</b><small class="mut">+ الراتب ${fmt(r.salary)} = ${fmt(r.total)} ج</small></div>
+   <div class="stat"><span>عمولتك</span><b class="pos">${N(r.comm)} ج</b><small class="mut">${r.adjT ? `${r.adjT > 0 ? "+ مكافأة" : "− خصم"} ${fmt(Math.abs(r.adjT))} ` : ""}+ الراتب ${fmt(r.salary)} = ${fmt(r.total)} ج</small></div>
+   ${r.adjs.length ? `<div class="stat"><span>مكافآت وخصومات الشهر</span>${r.adjs.map(x => `<small>${num(x.amount) > 0 ? "➕" : "➖"} ${fmt(Math.abs(x.amount))} ج — ${esc(x.note || "")}</small>`).join("<br>")}</div>` : ""}
    <div class="stat"><span>ربح متوقع (عمليات لسه مفتوحة)</span><b style="color:#a35d00">${N(r.exp)} ج</b></div></div><br>
   <div class="card"><div class="row"><h2 style="margin:0">عملياتك</h2><span class="sp"></span><input id="mq" style="max-width:320px" placeholder="بحث: اسم، PNR، رقم قيد…" value="${esc(meQ)}"></div><br><div id="ml"></div></div>`;
   const run = () => {
@@ -1831,10 +1848,10 @@ function monthClose(m, upTo) {
   const mf = monthFigures(m, E), rows = payroll(m);
   const fixed = (SET().fixed || []).filter(f => num(f.amount) && !f.off);
   const fixT = r2(fixed.reduce((s, f) => s + num(f.amount), 0));
-  const sal = r2(rows.reduce((s, r) => s + r.salary, 0)), com = r2(rows.reduce((s, r) => s + r.comm, 0));
-  const P = r2(mf.net - sal - com - fixT - mf.exp);
+  const sal = r2(rows.reduce((s, r) => s + r.salary, 0)), com = r2(rows.reduce((s, r) => s + r.comm, 0)), adj = r2(rows.reduce((s, r) => s + r.adjT, 0));
+  const P = r2(mf.net - sal - com - adj - fixT - mf.exp);
   const iv = investorSplit(m, P, upTo);
-  return { m, mf, rows, fixed, fixT, sal, com, varExp: mf.exp, P, iv };
+  return { m, mf, rows, fixed, fixT, sal, com, adj, varExp: mf.exp, P, iv };
 }
 async function ensureAcc(name, kind) {
   const ex = S.accounts.find(a => a.name === name && a.kind === kind); if (ex) return { id: ex.id, W: [] };
@@ -1858,6 +1875,7 @@ async function doMonthClose(m, auto) {
       const a = await staffAcc(r.st, "partner", " (موظف)");
       if (r.salary) { man(a, "credit", r.salary, "راتب"); man(salE.id, "debit", r.salary, "راتب " + r.st.name); }
       if (r.comm) { man(a, "credit", r.comm, `كوميشن ${r.pct}% على ${fmt(r.done)}`); man(salE.id, "debit", r.comm, "كوميشن " + r.st.name); }
+      if (r.adjT) { const t = r.adjs.map(x => x.note).filter(Boolean).join("، "); man(a, r.adjT > 0 ? "credit" : "debit", r.adjT, (r.adjT > 0 ? "مكافأة" : "خصم") + (t ? ` (${t})` : "")); man(salE.id, r.adjT > 0 ? "debit" : "credit", r.adjT, (r.adjT > 0 ? "مكافأة " : "خصم ") + r.st.name); }
     }
     for (const f of c.fixed) { const x = await ensureAcc(f.name, "supplier"); W.push(...x.W); man(x.id, "credit", f.amount, "مستحق " + f.name); man(fixE.id, "debit", f.amount, f.name); }
     for (const x of c.iv.inv) if (x.pay) man(x.a.id, "credit", x.pay, `أرباح (متوسط رأس مال ${fmt(x.avg)})`);
@@ -1865,6 +1883,7 @@ async function doMonthClose(m, auto) {
     if (own) {
       const a = await staffAcc(own.st, "equity", " (المالك)");
       if (own.salary) { man(a, "credit", own.salary, "راتب المدير"); man(salE.id, "debit", own.salary, "راتب " + own.st.name); }
+      if (own.adjT) { man(a, own.adjT > 0 ? "credit" : "debit", own.adjT, own.adjT > 0 ? "مكافأة" : "خصم"); man(salE.id, own.adjT > 0 ? "debit" : "credit", own.adjT, (own.adjT > 0 ? "مكافأة " : "خصم ") + own.st.name); }
       if (c.iv.company) man(a, c.iv.company > 0 ? "credit" : "debit", c.iv.company, c.iv.company > 0 ? "صافي أرباح الشركة" : "خسارة الشركة");
     }
     const n0 = await api.nextNo("tr"); let k = 0;
@@ -1981,7 +2000,7 @@ function expenseModal(o = {}) {
 }
 
 /* ---------- month closings page ---------- */
-function liveReport(c) { return { ops: c.mf.n, sale: c.mf.sale, cost: c.mf.cost, opsNet: c.mf.net, sal: c.sal, com: c.com, fixT: c.fixT, varExp: c.varExp, P: c.P, fixed: c.fixed, rows: c.rows.map(r => ({ name: r.st.name, scheme: r.st.scheme, done: r.done, pct: r.pct, comm: r.comm, salary: r.salary, total: r.total })), inv: c.iv.inv.map(x => ({ name: x.a.name, avg: x.avg, frac: x.frac, raw: x.raw, max: x.max, pay: x.pay })), comp: c.iv.comp, invPaid: c.iv.paid, company: c.iv.company }; }
+function liveReport(c) { return { ops: c.mf.n, sale: c.mf.sale, cost: c.mf.cost, opsNet: c.mf.net, sal: c.sal, com: c.com, adj: c.adj || 0, fixT: c.fixT, varExp: c.varExp, P: c.P, fixed: c.fixed, rows: c.rows.map(r => ({ name: r.st.name, scheme: r.st.scheme, done: r.done, pct: r.pct, comm: r.comm, adjT: r.adjT || 0, salary: r.salary, total: r.total })), inv: c.iv.inv.map(x => ({ name: x.a.name, avg: x.avg, frac: x.frac, raw: x.raw, max: x.max, pay: x.pay })), comp: c.iv.comp, invPaid: c.iv.paid, company: c.iv.company }; }
 function viewCloses() {
   const cur = monthOf(today()), live = monthClose(cur, +today().slice(8)), pend = pendingMonths();
   const done = Object.values(S.meta || {}).filter(x => x.id?.startsWith("close_") && x.status === "done").sort((a, b) => b.m.localeCompare(a.m));
@@ -1998,14 +2017,385 @@ function closeTable(r) {
   const own = (r.rows || []).find(x => x.scheme === "owner");
   return `<div class="grid g2"><table>
    <tr><td>عمليات مقفولة</td><td>${r.ops}</td></tr><tr><td>البيع</td><td>${N(r.sale)}</td></tr><tr><td>صافي ربح العمليات</td><td>${N(r.opsNet, "pos")}</td></tr>
-   <tr><td>− الرواتب (شامل المدير)</td><td>${N(r.sal, "neg")}</td></tr><tr><td>− الكوميشن</td><td>${N(r.com, "neg")}</td></tr><tr><td>− المصروفات الثابتة</td><td>${N(r.fixT, "neg")}</td></tr><tr><td>− النثريات</td><td>${N(r.varExp, "neg")}</td></tr>
+   <tr><td>− الرواتب (شامل المدير)</td><td>${N(r.sal, "neg")}</td></tr><tr><td>− الكوميشن</td><td>${N(r.com, "neg")}</td></tr>${r.adj ? `<tr><td>${r.adj > 0 ? "− مكافآت" : "+ خصومات"} الموظفين</td><td>${N(-r.adj, r.adj > 0 ? "neg" : "pos")}</td></tr>` : ""}<tr><td>− المصروفات الثابتة</td><td>${N(r.fixT, "neg")}</td></tr><tr><td>− النثريات</td><td>${N(r.varExp, "neg")}</td></tr>
    <tr style="font-weight:800"><td>صافي ربح الشهر</td><td class="${r.P < 0 ? "neg" : "pos"}">${N(r.P)}</td></tr>
    <tr><td>− أرباح المستثمرين</td><td>${N(r.invPaid, "neg")}</td></tr><tr style="font-weight:800"><td>نصيب الشركة</td><td>${N(r.company)}</td></tr>
    ${own ? `<tr><td>مستحق ${esc(own.name)} (راتب + نصيب الشركة)</td><td><b>${N(own.salary + r.company)}</b></td></tr>` : ""}</table>
-  <div><table><tr><th>الموظف</th><th>ربحه</th><th>النسبة</th><th>كوميشن</th><th>راتب</th><th>المستحق</th></tr>${(r.rows || []).filter(x => x.scheme !== "owner").map(x => `<tr><td>${esc(x.name)}</td><td>${N(x.done)}</td><td>${x.pct}%</td><td>${N(x.comm)}</td><td>${N(x.salary)}</td><td><b>${N(x.total)}</b></td></tr>`).join("")}</table>
+  <div><table><tr><th>الموظف</th><th>ربحه</th><th>النسبة</th><th>كوميشن</th><th>مكافأة/خصم</th><th>راتب</th><th>المستحق</th></tr>${(r.rows || []).filter(x => x.scheme !== "owner").map(x => `<tr><td>${esc(x.name)}</td><td>${N(x.done)}</td><td>${x.pct}%</td><td>${N(x.comm)}</td><td>${x.adjT ? N(x.adjT, x.adjT < 0 ? "neg" : "pos") : ""}</td><td>${N(x.salary)}</td><td><b>${N(x.total)}</b></td></tr>`).join("")}</table>
   ${(r.inv || []).length ? `<br><table><tr><th>المستثمر</th><th>متوسط رأس ماله</th><th>حصته</th><th>الحسبة</th><th>الحد</th><th>المستحق</th></tr>${r.inv.map(x => `<tr><td>${esc(x.name)}</td><td>${N(x.avg)}</td><td>${(x.frac * 100).toFixed(1)}%</td><td>${N(x.raw)}</td><td>${N(x.max)}</td><td><b>${N(x.pay)}</b></td></tr>`).join("")}</table>` : ""}
   ${(r.fixed || []).length ? `<br><table><tr><th>مصروف ثابت</th><th>المبلغ</th></tr>${r.fixed.map(f => `<tr><td>${esc(f.name)}</td><td>${N(f.amount)}</td></tr>`).join("")}</table>` : ""}</div></div>`;
 }
 
 boot();
 if (DEMO) window.__t = { applyAI, get doMonthClose() { return doMonthClose; }, get monthClose() { return monthClose; }, S, get api() { return api; } };
+
+/* ====================================================================================
+   سجل التعديلات (audit log): every save/delete through api.commit also writes who/when/before/after
+   ==================================================================================== */
+const AUD = { accounts: "حساب", ops: "عملية", transfers: "تحويل / قيد", staff: "موظف", accUsers: "صلاحية دخول", closings: "تقفيل خزنة", accMeta: "الإعدادات" };
+const ACT = { create: "إضافة", update: "تعديل", delete: "حذف", bulk: "حفظ مجمّع" };
+function audCache(col, id) {
+  if (col === "accMeta") return S.meta?.[id] || null;
+  return ((col === "accUsers" ? S.users : S[col]) || []).find(x => x.id === id) || null;
+}
+function audLabel(col, d, id) {
+  if (!d) return id;
+  try {
+    if (col === "accounts" || col === "staff") return d.name || id;
+    if (col === "ops") return [d.no, TYPES[d.type], d.custName || (d.customer ? accName(d.customer) : ""), d.details?.pax].filter(Boolean).join(" · ");
+    if (col === "transfers") return [d.no, d.kind === "manual" ? `${accName(d.acc)} ${d.side === "debit" ? "عليه" : "له"}` : `${accName(d.from)} ← ${accName(d.to)}`, `${fmt(d.amount)} ${CUR[d.cur] || ""}`].filter(Boolean).join(" · ");
+    if (col === "accUsers") return `${id} (${d.role || ""})`;
+    if (col === "closings") return "تقفيل يوم " + id;
+  } catch (e) { }
+  return id;
+}
+function wrapAudit(A) {
+  const raw = A.commit; A.commitRaw = raw;
+  A.commit = async (list, opt = {}) => {
+    let L = [];
+    try {
+      const at = Date.now(), lg = list.filter(o => AUD[o.col] && (o.col !== "accMeta" || o.id === "settings"));
+      if (lg.length > 40 || opt.label) {
+        if (lg.length || opt.label) {
+          const cnt = {}; lg.forEach(o => { const k = `${AUD[o.col]} — ${o.del ? "حذف" : "حفظ"}`; cnt[k] = (cnt[k] || 0) + 1; });
+          L.push({ col: "accLog", id: A.newId("accLog"), data: { at, by: S.email, act: "bulk", col: "", docId: "", label: opt.label || "حفظ مجمّع", n: lg.length, counts: cnt } });
+        }
+      } else lg.forEach(o => {
+        const b0 = audCache(o.col, o.id); let before = b0 ? (({ id, ...r }) => clean(r))(b0) : null;
+        const after = o.del ? null : o.merge && before ? { ...before, ...clean(o.data) } : clean(o.data);
+        let act = o.del ? "delete" : before ? "update" : "create";
+        if (act === "update" && JSON.stringify(before) === JSON.stringify(after)) {
+          // the app sometimes adds a new record to its cache just before saving it
+          if (Date.now() - (after.createdAt || 0) < 120000) { act = "create"; before = null; } else return;
+        }
+        if (o.del && !before) return;
+        let doc = { at, by: S.email, act, col: o.col, docId: o.id, label: audLabel(o.col, after || before, o.id), before, after };
+        if (JSON.stringify(doc).length > 300000) doc = { ...doc, before: null, after: null, big: true };
+        L.push({ col: "accLog", id: A.newId("accLog"), data: doc });
+      });
+    } catch (e) { L = []; }
+    await raw(list.concat(L));
+  };
+}
+const FLD = { name: "الاسم", phone: "الموبايل", kind: "النوع", amount: "المبلغ", cur: "العملة", toAmount: "المبلغ الواصل", toCur: "عملة الواصل", date: "التاريخ", note: "ملاحظة", sales: "البيع", costs: "التكلفة", pays: "التحويلات", comms: "العمولات", status: "الحالة", customer: "العميل", staffId: "الموظف", splits: "تقسيم الربح", from: "من", to: "إلى", acc: "الحساب", side: "عليه/له", details: "التفاصيل", salary: "الراتب", email: "الإيميل", adj: "مكافآت / خصومات", sarRate: "سعر الريال", fixed: "المصروفات الثابتة", openEGP: "رصيد افتتاحي ج", openSAR: "رصيد افتتاحي ر", role: "الصلاحية", type: "نوع العملية", settles: "سداد عمليات", saleRate: "سعر بيع الريال", buyRate: "سعر شراء الريال", closedDate: "تاريخ القفل", files: "المرفقات", scheme: "نظام العمولة", flatRate: "النسبة الثابتة", off: "موقوف", accId: "حساب العمولة", custodyIds: "العهد", no: "رقم القيد" };
+const AUD_SKIP = new Set(["updatedAt", "updatedBy", "shares", "staffIds", "staffEmails", "custName", "staffName", "commIds", "calc", "createdAt", "createdBy", "by", "at"]);
+function audVal(k, v) {
+  if (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length)) return "—";
+  if (["customer", "from", "to", "acc", "accId"].includes(k)) return esc(accName(v));
+  if (k === "staffId") return esc(staffBy(v)?.name || v);
+  if (k === "status") return v === "closed" ? "مقفولة" : "مفتوحة";
+  if (k === "side") return v === "debit" ? "عليه" : "له";
+  if (k === "kind") return esc(KINDS[v] || v);
+  if (k === "type") return esc(TYPES[v] || v);
+  const one = x => typeof x === "object" && x ? Object.entries(x).filter(([, y]) => y !== "" && y != null && !(Array.isArray(y) && !y.length)).map(([kk, y]) => ["acc", "from", "to", "opId"].includes(kk) ? (kk === "opId" ? (S.ops.find(o => o.id === y)?.no || y) : accName(y)) : kk === "sid" ? (staffBy(y)?.name || y) : typeof y === "object" ? JSON.stringify(y) : y).join(" · ") : String(x);
+  if (Array.isArray(v)) return v.map(x => esc(one(x))).join("<br>");
+  if (typeof v === "object") return esc(one(v));
+  return esc(String(v));
+}
+let LOGS = null, logF = { u: "", c: "", a: "", q: "" };
+async function viewLog(more) {
+  if (!LOGS || more === true) {
+    $("#view").innerHTML = `<h1>سجل التعديلات</h1><p class="mut">جاري التحميل…</p>`;
+    try { LOGS = await api.recent("accLog", "at", (more === true && LOGS ? LOGS.length : 0) + 300); } catch (e) { $("#view").innerHTML = `<h1>سجل التعديلات</h1><p class="warn">تعذر التحميل: ${esc(e.message)}</p>`; return; }
+  }
+  const users = [...new Set(LOGS.map(l => l.by))];
+  $("#view").innerHTML = `<div class="row"><h1>سجل التعديلات</h1><span class="sp"></span><button class="btn g" id="lr">🔄 تحديث</button></div>
+  <div class="card"><p class="mut" style="margin-top:0">كل إضافة أو تعديل أو حذف بيتسجل هنا: مين عمله، إمتى، وكان إيه قبل وبقى إيه بعد. محدش يقدر يمسح السجل ده.${S.email === OWNER ? " تقدر ترجّع أي حاجة اتحذفت أو اتعدلت غلط." : ""}</p>
+  <div class="row"><input id="lq" style="flex:1;min-width:180px" placeholder="بحث: اسم، رقم قيد…" value="${esc(logF.q)}">
+   <select id="lu" style="width:auto"><option value="">كل المستخدمين</option>${users.map(u => `<option value="${esc(u)}">${esc(staffNameOf(u))}</option>`).join("")}</select>
+   <select id="lc" style="width:auto"><option value="">كل الأنواع</option>${Object.entries(AUD).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+   <select id="la" style="width:auto"><option value="">كل الحركات</option>${Object.entries(ACT).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div></div>
+  <div class="card" id="lres"></div>`;
+  $("#lu").value = logF.u; $("#lc").value = logF.c; $("#la").value = logF.a;
+  const run = () => {
+    logF = { q: $("#lq").value.trim(), u: $("#lu").value, c: $("#lc").value, a: $("#la").value };
+    const q = normAr(logF.q);
+    const L = LOGS.filter(l => (!logF.u || l.by === logF.u) && (!logF.c || l.col === logF.c) && (!logF.a || l.act === logF.a) && (!q || normAr(l.label + " " + l.docId).includes(q)));
+    $("#lres").innerHTML = L.length ? `<div class="tw"><table><tr><th>الوقت</th><th>المستخدم</th><th>الحركة</th><th>النوع</th><th>البيان</th><th></th></tr>${L.map((l, i) => `<tr class="cl" data-l="${LOGS.indexOf(l)}"><td class="n">${new Date(l.at).toLocaleString("ar-EG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(staffNameOf(l.by))}</td><td><span class="tag ${l.act === "delete" ? "late" : l.act === "create" ? "closed" : "open"}">${ACT[l.act] || l.act}</span></td><td>${AUD[l.col] || ""}</td><td>${esc(l.label || "")}${l.n ? ` <small class="mut">(${l.n})</small>` : ""}</td><td><button class="btn g sm">تفاصيل</button></td></tr>`).join("")}</table></div>
+    ${LOGS.length >= 300 ? `<br><button class="btn g" id="lm">عرض أقدم</button>` : ""}` : `<p class="mut">مفيش حركات بالفلتر ده</p>`;
+    $$("#lres [data-l]").forEach(r => r.onclick = () => logModal(LOGS[+r.dataset.l]));
+    if ($("#lm")) $("#lm").onclick = () => viewLog(true);
+  };
+  $("#lq").oninput = run; ["lu", "lc", "la"].forEach(x => $("#" + x).onchange = run); $("#lr").onclick = () => { LOGS = null; viewLog(); }; run();
+}
+const staffNameOf = email => (S.staff || []).find(x => (x.email || "").toLowerCase() === (email || "").toLowerCase())?.name || (email === OWNER ? "عبدالرحمن (المالك)" : (email || "").split("@")[0]);
+function logModal(l) {
+  let body = "";
+  if (l.act === "bulk") body = `<table>${Object.entries(l.counts || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")}</table>`;
+  else if (l.big) body = `<p class="mut">البيانات كبيرة ومتسجلش تفاصيلها.</p>`;
+  else {
+    const b = l.before || {}, a = l.after || {};
+    const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter(k => !AUD_SKIP.has(k) && JSON.stringify(b[k] ?? null) !== JSON.stringify(a[k] ?? null));
+    const show = l.act === "update" ? keys : [...new Set([...Object.keys(l.before || l.after || {})])].filter(k => !AUD_SKIP.has(k) && (l.before || l.after)[k] !== "" && (l.before || l.after)[k] != null);
+    body = show.length ? `<div class="tw"><table><tr><th>الحقل</th>${l.act !== "create" ? "<th>قبل</th>" : ""}${l.act !== "delete" ? "<th>بعد</th>" : ""}</tr>${show.map(k => `<tr><td><b>${FLD[k] || esc(k)}</b></td>${l.act !== "create" ? `<td>${audVal(k, b[k])}</td>` : ""}${l.act !== "delete" ? `<td>${audVal(k, a[k])}</td>` : ""}</tr>`).join("")}</table></div>` : `<p class="mut">مفيش فرق ظاهر (اتغيرت حسابات داخلية بس).</p>`;
+  }
+  const canUndo = S.email === OWNER && !l.big && l.act !== "bulk" && l.before && (l.act === "delete" || l.act === "update");
+  modal(`<h2>${ACT[l.act] || ""} ${AUD[l.col] || ""}</h2><p class="mut">${esc(l.label || "")}<br>${esc(staffNameOf(l.by))} — ${new Date(l.at).toLocaleString("ar-EG")}</p>${body}<br>
+  <div class="row">${canUndo ? `<button class="btn red" id="undo">${l.act === "delete" ? "↩️ رجّع المحذوف" : "↩️ رجّع للنسخة اللي قبل التعديل"}</button>` : ""}<button class="btn g" id="cx">قفل</button></div>`, (m, close) => {
+    $("#cx", m).onclick = close;
+    if ($("#undo", m)) $("#undo", m).onclick = async () => {
+      if (l.act === "delete" && audCache(l.col, l.docId)) return toast("الحاجة دي موجودة دلوقتي بالفعل");
+      if (!confirm(l.act === "delete" ? "ترجّع الحاجة المحذوفة زي ما كانت؟" : "ترجّعها للشكل اللي كانت عليه قبل التعديل ده؟ (أي تعديل اتعمل بعده عليها هيتلغي)")) return;
+      try { await api.commit([{ col: l.col, id: l.docId, data: l.before }]); toast("✅ اترجعت"); close(); LOGS = null; }
+      catch (e) { toast(e.message); }
+    };
+  });
+}
+
+/* ====================================================================================
+   النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
+   ==================================================================================== */
+let SUMM = null;
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=1");
+function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
+function downloadText(name, text, type = "application/json") {
+  const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
+  a.href = u; a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(u); a.remove(); }, 3000);
+}
+async function saveBackup(src = "manual") {
+  const M = await sumMod(), data = backupData(), json = JSON.stringify({ v: 1, at: Date.now(), by: S.email, data });
+  const parts = M.splitChunks(json), hm = new Date().toTimeString().slice(0, 5).replace(":", "");
+  const id = src === "auto" ? today() : `${today()}_${hm}_${src}`;
+  for (let i = 0; i < parts.length; i++) await api.commitRaw([{ col: "accBackups", id: `${id}__${i}`, data: { part: i, data: parts[i] } }]);
+  await api.commitRaw([{ col: "accBackups", id, data: { meta: true, at: Date.now(), by: S.email, src, parts: parts.length, size: json.length, counts: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length])) } }]);
+  return id;
+}
+async function loadBackup(meta) {
+  let s = ""; for (let i = 0; i < (meta.parts || 1); i++) { const p = await api.get("accBackups", `${meta.id}__${i}`); if (!p) throw new Error("جزء ناقص من النسخة"); s += p.data; }
+  return s;
+}
+// once a day when the app opens (if the nightly job didn't run yet today) + optional download on this computer
+async function autoBackup() {
+  if (S.role !== "full" || !S.accounts.length) return;
+  try { if (!(await api.get("accBackups", today()))) await saveBackup("auto"); } catch (e) { }
+  try {
+    if (localStorage.getItem("autoBk") === "1" && localStorage.getItem("autoBkLast") !== today()) {
+      downloadText(`naseem-hesabat-${today()}.json`, JSON.stringify({ v: 1, at: Date.now(), by: S.email, data: backupData() }));
+      localStorage.setItem("autoBkLast", today());
+    }
+  } catch (e) { }
+}
+async function restoreFrom(obj, label) {
+  const d = obj?.data; if (!d || !Array.isArray(d.accounts) || !Array.isArray(d.ops)) throw new Error("الملف ده مش نسخة احتياطية من النظام");
+  await saveBackup("before-restore");
+  const cur = backupData(), W = [];
+  for (const c of Object.keys(cur)) {
+    const keep = new Set((d[c] || []).map(x => x.id));
+    cur[c].forEach(x => { if (c === "accMeta" && x.id === "counters") return; if (!keep.has(x.id)) W.push({ col: c, id: x.id, del: true }); });
+    (d[c] || []).forEach(x => { if (c === "accMeta" && x.id === "counters") return; const { id, ...rest } = x; W.push({ col: c, id, data: rest }); });
+  }
+  await api.commit(W, { label: "استرجاع نسخة احتياطية: " + label });
+}
+async function viewBackups() {
+  $("#view").innerHTML = `<h1>النسخ الاحتياطية</h1><p class="mut">جاري التحميل…</p>`;
+  let L = [];
+  try { L = (await api.query("accBackups", "meta", true)).sort((a, b) => b.at - a.at); } catch (e) { $("#view").innerHTML += `<p class="warn">${esc(e.message)}</p>`; return; }
+  const own = S.email === OWNER; let auto = false; try { auto = localStorage.getItem("autoBk") === "1"; } catch (e) { }
+  const src = x => x.src === "auto" ? (x.by === "nightly" ? "تلقائي بالليل" : "تلقائي عند الفتح") : x.src === "before-restore" ? "قبل استرجاع" : "يدوي";
+  $("#view").innerHTML = `<div class="row"><h1>النسخ الاحتياطية</h1><span class="sp"></span><button class="btn" id="bn">📦 خد نسخة دلوقتي</button><button class="btn g" id="bd">⬇️ تحميل نسخة على الجهاز</button></div>
+  <div class="card"><p style="margin-top:0">كل يوم الساعة 10:40 بالليل بيتعمل نسخة كاملة من كل الحسابات والعمليات والتحويلات والموظفين والإعدادات، وبتتحفظ آخر 30 يوم. ولو أي حد فتح النظام في يوم ولسه متعملش نسخة، بتتعمل ساعتها.</p>
+  <label class="chk"><input type="checkbox" id="ba" ${auto ? "checked" : ""}> نزّل نسخة على الكمبيوتر ده تلقائي مرة كل يوم (أول ما تفتح النظام) — دي نسخة برا السيستم خالص للأمان</label>
+  ${own ? `<p class="mut" style="font-size:13px">الاسترجاع بيرجّع كل البيانات للحظة النسخة، وقبلها بياخد نسخة من الوضع الحالي عشان تقدر ترجع لو غيرت رأيك. الإيصالات والصور مش جوه النسخة.</p>
+  <label>استرجاع من ملف على الجهاز</label><input type="file" id="bf" accept=".json,application/json">` : ""}</div>
+  <div class="card">${L.length ? `<div class="tw"><table><tr><th>النسخة</th><th>الوقت</th><th>النوع</th><th>بواسطة</th><th>محتواها</th><th></th></tr>${L.map((x, i) => `<tr><td class="n">${esc(x.id)}</td><td class="n">${new Date(x.at).toLocaleString("ar-EG", { dateStyle: "short", timeStyle: "short" })}</td><td>${src(x)}</td><td>${esc(x.by === "nightly" ? "السيرفر" : staffNameOf(x.by))}</td><td><small class="mut">${x.counts ? `${x.counts.accounts} حساب · ${x.counts.ops} عملية · ${x.counts.transfers} تحويل` : ""}</small></td>
+   <td><button class="btn g sm" data-dl="${i}">⬇️ تحميل</button>${own ? ` <button class="btn red sm" data-rs="${i}">↩️ استرجاع</button>` : ""}</td></tr>`).join("")}</table></div>` : `<p class="mut">لسه مفيش نسخ</p>`}</div>`;
+  $("#ba").onchange = e => { try { localStorage.setItem("autoBk", e.target.checked ? "1" : "0"); } catch (er) { } toast(e.target.checked ? "هتنزل نسخة كل يوم على الجهاز ده" : "اتلغى التحميل التلقائي"); };
+  $("#bn").onclick = async e => { e.target.disabled = true; e.target.textContent = "جاري الحفظ…"; try { await saveBackup("manual"); toast("✅ اتعملت نسخة"); } catch (er) { toast(er.message); } viewBackups(); };
+  $("#bd").onclick = () => downloadText(`naseem-hesabat-${today()}.json`, JSON.stringify({ v: 1, at: Date.now(), by: S.email, data: backupData() }));
+  $$("[data-dl]").forEach(b => b.onclick = async () => { const x = L[+b.dataset.dl]; b.disabled = true; try { downloadText(`naseem-hesabat-${x.id}.json`, await loadBackup(x)); } catch (e) { toast(e.message); } b.disabled = false; });
+  const doRestore = async (obj, label) => {
+    const c = obj?.data ? `${obj.data.accounts?.length || 0} حساب و ${obj.data.ops?.length || 0} عملية و ${obj.data.transfers?.length || 0} تحويل` : "";
+    if (prompt(`هترجّع كل البيانات لنسخة ${label} (${c}).\nأي حاجة اتعملت بعدها هتتلغي (بس هيتاخد نسخة من الوضع الحالي الأول).\nاكتب كلمة: استرجاع`) !== "استرجاع") return toast("اتلغى");
+    toast("جاري الاسترجاع…"); try { await restoreFrom(obj, label); toast("✅ اترجعت البيانات"); setTimeout(() => location.reload(), 1500); } catch (e) { toast("فشل: " + e.message); }
+  };
+  $$("[data-rs]").forEach(b => b.onclick = async () => { const x = L[+b.dataset.rs]; try { await doRestore(JSON.parse(await loadBackup(x)), x.id); } catch (e) { toast(e.message); } });
+  if ($("#bf")) $("#bf").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { await doRestore(JSON.parse(await f.text()), f.name); } catch (er) { toast("الملف مش صالح: " + er.message); } e.target.value = ""; };
+}
+
+/* ====================================================================================
+   ملخص اليوم (the same summary is pushed to the owner's phone every night)
+   ==================================================================================== */
+let dayD = null;
+async function viewDaily() {
+  dayD = dayD || today();
+  $("#view").innerHTML = `<h1>ملخص اليوم</h1><p class="mut">جاري الحساب…</p>`;
+  const M = await sumMod();
+  let deletes = 0, edits = 0;
+  try { const from = Date.parse(dayD + "T00:00:00") ; const L = (await api.query("accLog", "at", from, ">=")).filter(l => l.at < from + DAY); deletes = L.filter(l => l.act === "delete").length; edits = L.filter(l => l.act === "update").length; } catch (e) { }
+  const s = M.daySummary(dayD, { accounts: S.accounts, ops: S.ops, transfers: S.transfers, closings: S.closings || [], settings: SET(), staff: S.staff || [], deletes, edits });
+  const lines = M.summaryLines(s), two = o => `${N(o.EGP)} ج${o.SAR ? `<br><small>${N(o.SAR)} ر</small>` : ""}`;
+  $("#view").innerHTML = `<div class="row"><h1>ملخص يوم</h1><input type="date" id="dd" value="${dayD}" style="width:auto"><span class="sp"></span><button class="btn" id="dw" style="background:#25d366">📤 ابعته واتساب</button><button class="btn g" id="dc">نسخ</button></div>
+  <div class="grid g4">
+   <div class="stat"><span>عمليات جديدة</span><b>${s.created.n}</b><small class="mut">بيع ${fmt(s.created.sale)} ج · ربح متوقع ${fmt(s.created.net)} ج</small></div>
+   <div class="stat"><span>عمليات اتقفلت</span><b class="pos">${N(s.closed.net)} ج</b><small class="mut">${s.closed.n} عملية · بيع ${fmt(s.closed.sale)} ج</small></div>
+   <div class="stat"><span>فلوس اتحصّلت</span><b class="pos">${two(s.coll)}</b></div>
+   <div class="stat"><span>فلوس اتدفعت (موردين وغيره)</span><b class="neg">${two(s.paid)}</b></div>
+   <div class="stat"><span>مصروفات</span><b class="neg">${N(s.exp)} ج</b></div>
+   <div class="stat"><span>زيادة / عجز المحل</span><b class="${s.shop.net < 0 ? "neg" : "pos"}">${N(s.shop.net)} ج</b></div>
+   <div class="stat"><span>تقفيل الخزنة</span><b>${s.closing ? (s.closing.diffE || s.closing.diffS ? `<span class="${s.closing.diffE < 0 ? "neg" : "pos"}">فرق ${fmt(s.closing.diffE)} ج</span>` : "مظبوط ✅") : `<span class="neg">متعملش</span>`}</b></div>
+   <div class="stat"><span>ربح الشهر لحد اليوم ده</span><b class="pos">${N(s.month.net)} ج</b><small class="mut">${s.month.n} عملية · مفتوحة دلوقتي ${s.open}</small></div>
+  </div><br>
+  <div class="grid g2">
+   <div class="card"><h2>المركز المالي آخر اليوم</h2><table><tr><td>فلوس الشركة (خزن + بنوك + عهد)</td><td>${two(s.pos.cash)}</td></tr><tr><td>لينا عند الناس</td><td class="pos">${two(s.pos.in)}</td></tr><tr><td>علينا للناس</td><td class="neg">${two(s.pos.out)}</td></tr></table></div>
+   <div class="card"><h2>ربح الموظفين اليوم (مقفول)</h2>${Object.keys(s.byStaff).length ? `<table>${Object.entries(s.byStaff).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${N(v, v < 0 ? "neg" : "pos")}</td></tr>`).join("")}</table>` : `<p class="mut">مفيش</p>`}
+   ${deletes || edits ? `<p><a href="#/log">📝 ${edits} تعديل و ${deletes} حذف في اليوم ده ← سجل التعديلات</a></p>` : ""}</div></div>
+  <div class="card"><h2>الرسالة</h2><pre style="white-space:pre-wrap;font-family:inherit;margin:0">${esc(lines.join("\n"))}</pre>
+  <p class="mut" style="font-size:12px">الملخص ده بيوصلك إشعار على الموبايل كل يوم الساعة 10:40 بالليل، على الأجهزة اللي مفعّل عليها الإشعارات في تطبيق الرحلات بإيميلك.</p></div>`;
+  const text = `ملخص يوم ${dayD} — النسيم ترافل\n\n` + lines.join("\n");
+  $("#dd").onchange = e => { dayD = e.target.value || today(); viewDaily(); };
+  $("#dw").onclick = () => openWA("https://wa.me/?text=" + encodeURIComponent(text));
+  $("#dc").onclick = () => navigator.clipboard.writeText(text).then(() => toast("اتنسخ")).catch(() => toast("مقدرتش أنسخ"));
+}
+
+/* ====================================================================================
+   أعمار الديون: how old is the money each customer owes (newest debts are paid first)
+   ==================================================================================== */
+const AGE_B = ["0–7 أيام", "8–30 يوم", "31–60 يوم", "61–90 يوم", "أكتر من 90 يوم"];
+function aging(cur) {
+  const E = entries(), B = balances(), byAcc = {}, rows = [];
+  E.forEach(e => { if (e.cur === cur && e.amt > 0) (byAcc[e.acc] = byAcc[e.acc] || []).push(e); });
+  S.accounts.filter(a => isPerson(a.kind)).forEach(a => {
+    const bal = B[a.id]?.[cur] || 0; if (bal <= 0.009) return;
+    const L = (byAcc[a.id] || []).slice().sort((x, y) => (y.date || "").localeCompare(x.date || ""));
+    const op = cur === "EGP" ? (a.openEGP || 0) : (a.openSAR || 0);
+    if (op > 0) L.push({ amt: op, date: /آخر حركة (\d{4}-\d{2}-\d{2})/.exec(a.note || "")?.[1] || (a.createdAt ? new Date(a.createdAt).toISOString().slice(0, 10) : ""), open: true });
+    let left = bal, oldest = 0; const bk = [0, 0, 0, 0, 0];
+    for (const e of L) {
+      if (left <= 0.009) break;
+      const take = Math.min(left, e.amt), d = daysSince(e.date) ?? 999; left -= take;
+      bk[d <= 7 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : d <= 90 ? 3 : 4] += take; oldest = Math.max(oldest, d);
+    }
+    if (left > 0.009) { bk[4] += left; oldest = Math.max(oldest, 999); }
+    rows.push({ a, bal: r2(bal), bk: bk.map(r2), oldest });
+  });
+  return rows.sort((x, y) => y.bk[4] - x.bk[4] || y.bk[3] - x.bk[3] || y.bk[2] - x.bk[2] || y.bal - x.bal);
+}
+let agCur = "EGP";
+function repAging(el) {
+  const rows = aging(agCur), T = [0, 0, 0, 0, 0], tot = r2(rows.reduce((s, r) => s + r.bal, 0));
+  rows.forEach(r => r.bk.forEach((v, i) => T[i] += v));
+  const u = agCur === "SAR" ? "ر" : "ج";
+  el.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">أعمار الديون — مين عليه فلوس ومن إمتى</h2><span class="sp"></span><div class="tabs" id="agc" style="margin:0">${[["EGP", "جنيه"], ["SAR", "ريال"]].map(([k, t]) => `<button data-c="${k}" class="${agCur === k ? "on" : ""}">${t}</button>`).join("")}</div></div>
+  <p class="mut" style="font-size:13px">كل دفعة بتتحسب إنها سددت أقدم مبلغ. فالمتبقي على العميل بيتوزع على العمليات الأحدث، والأقدم هو اللي ظاهر في العمود الأخير. الأرصدة اللي اتنقلت من البرنامج القديم بتتحسب من تاريخ آخر حركة فيه.</p>
+  <div class="grid g4">${AGE_B.map((t, i) => `<div class="stat" ${i >= 3 ? 'style="border-color:var(--r,#c0392b)"' : ""}><span>${t}</span><b class="${i >= 2 ? "neg" : ""}">${N(T[i])} ${u}</b><small class="mut">${tot ? Math.round(T[i] / tot * 100) : 0}% من الإجمالي</small></div>`).join("")}<div class="stat" style="border-color:var(--b)"><span>الإجمالي (${rows.length} حساب)</span><b>${N(tot)} ${u}</b></div></div><br>
+  ${rows.length ? `<div class="tw"><table><tr><th>الحساب</th><th>الموبايل</th><th>عليه</th>${AGE_B.map(t => `<th>${t}</th>`).join("")}<th>أقدم مبلغ</th><th></th></tr>
+  ${rows.map((r, i) => `<tr class="cl" data-a="${r.a.id}"><td><b>${esc(r.a.name)}</b></td><td class="n">${esc(r.a.phone || "")}</td><td><b>${N(r.bal, "neg")}</b></td>${r.bk.map((v, k) => `<td>${v ? N(v, k >= 2 ? "neg" : "") : ""}</td>`).join("")}<td><span class="tag ${r.oldest > 60 ? "late" : r.oldest > 30 ? "open" : "closed"}">${r.oldest >= 999 ? "قديم" : r.oldest + " يوم"}</span></td><td><button class="btn sm" style="background:#25d366" data-st="${i}">كشف واتساب</button></td></tr>`).join("")}
+  <tr><th colspan="2">الإجمالي</th><th>${N(tot)}</th>${T.map(v => `<th>${N(v)}</th>`).join("")}<th colspan="2"></th></tr></table></div>` : `<p class="mut">مفيش حد عليه فلوس بال${CUR[agCur]}</p>`}</div>`;
+  bindRows(el);
+  $("#agc").onclick = e => { const b = e.target.closest("button"); if (!b) return; agCur = b.dataset.c; repAging(el); };
+  $$("[data-st]", el).forEach(b => b.onclick = e => { e.stopPropagation(); waStatement(rows[+b.dataset.st].a); });
+}
+
+/* ====================================================================================
+   كشف حساب على الواتساب
+   ==================================================================================== */
+function stmtText(a) {
+  const E = entries().filter(e => e.acc === a.id).sort((x, y) => (x.date || "").localeCompare(y.date || "") || (x.ref || "").localeCompare(y.ref || ""));
+  let bE = a.openEGP || 0, bS = a.openSAR || 0; const rows = [];
+  E.forEach(e => { e.cur === "EGP" ? bE += e.amt : bS += e.amt; rows.push({ ...e, bE: r2(bE), bS: r2(bS) }); });
+  let start = 0; rows.forEach((r, i) => { if (Math.abs(r.bE) < 0.01 && Math.abs(r.bS) < 0.01) start = i + 1; });
+  let list = rows.slice(start), pE = start ? 0 : (a.openEGP || 0), pS = start ? 0 : (a.openSAR || 0);
+  if (list.length > 20) { const c = list[list.length - 21]; pE = c.bE; pS = c.bS; list = list.slice(-20); }
+  const cur = c => c === "SAR" ? "ريال" : "جنيه", side = v => v > 0 ? "عليكم" : "لكم";
+  const desc = e => e.kind === "pay" ? (e.amt < 0 ? "دفعة مستلمة منكم" : "مبلغ محوّل لكم") : e.kind === "manual" ? (e.text.replace(/^قيد (عليه|له):\s*/, "") || "قيد") : e.kind === "comm" ? "عمولة" : e.text;
+  const L = ["السلام عليكم ورحمة الله 🌹", "كشف حساب — النسيم ترافل", `حتى تاريخ ${today()}`, ""];
+  if (pE || pS) L.push(`رصيد سابق: ${[pE ? `${fmt(Math.abs(pE))} جنيه ${side(pE)}` : "", pS ? `${fmt(Math.abs(pS))} ريال ${side(pS)}` : ""].filter(Boolean).join(" و ")}`);
+  list.forEach(e => L.push(`▪️ ${e.date || ""} — ${desc(e)}: ${fmt(Math.abs(e.amt))} ${cur(e.cur)} ${side(e.amt)}`));
+  if (!list.length && !(pE || pS)) L.push("لا توجد حركات");
+  L.push("━━━━━━━━━━");
+  const fE = r2(bE), fS = r2(bS);
+  if (fE > 0.009 || fS > 0.009) L.push(`المطلوب سداده: ${[fE > 0.009 ? fmt(fE) + " جنيه" : "", fS > 0.009 ? fmt(fS) + " ريال" : ""].filter(Boolean).join(" و ")}`);
+  if (fE < -0.009 || fS < -0.009) L.push(`رصيدكم لدينا: ${[fE < -0.009 ? fmt(-fE) + " جنيه" : "", fS < -0.009 ? fmt(-fS) + " ريال" : ""].filter(Boolean).join(" و ")}`);
+  if (Math.abs(fE) < 0.01 && Math.abs(fS) < 0.01) L.push("الحساب خالص ✅");
+  if (fE > 0.009 || fS > 0.009) L.push("", "يمكن السداد نقداً بالمكتب أو بالتحويل.");
+  L.push("", "شاكرين تعاملكم 🌹", "النسيم ترافل");
+  return L.join("\n");
+}
+function waStatement(a) {
+  const ph = a.phone || (a.name.match(/(\+?\d[\d\s]{8,})/) || [])[1] || "";
+  modal(`<h2>📤 كشف حساب واتساب</h2><p class="mut" style="font-size:13px">${esc(a.name)} · بيبدأ من آخر مرة الحساب كان خالص (آخر 20 حركة بالكتير). تقدر تعدل قبل الإرسال.</p>
+  <label>رقم الواتساب</label><input id="wp" inputmode="tel" value="${esc(ph)}">
+  <textarea id="wt" rows="15">${esc(stmtText(a))}</textarea><br><br>
+  <div class="row"><button class="btn" id="wo" style="background:#25d366">فتح واتساب بالكشف</button><button class="btn g" id="wc">إلغاء</button></div>`, (m, close) => {
+    $("#wc", m).onclick = close;
+    $("#wo", m).onclick = () => { const w = waLink($("#wp", m).value, $("#wt", m).value); if (!w) return toast("اكتب رقم صحيح"); openWA(w); close(); };
+  });
+}
+
+/* ====================================================================================
+   زيادة / عجز المحل: daily over/short found while matching the shop cash (fees, Vodafone Cash...).
+   Saved as a closed operation of type "shop" → profit (or loss) in the shop manager's target.
+   ==================================================================================== */
+const shopMgr = () => SET().shopStaff || (S.staff || []).find(x => /[اأ]شرف/.test(x.name))?.id || "";
+function shopModal(pre = {}) {
+  const st = SET();
+  modal(`<h2>🏪 زيادة / عجز المحل</h2><p class="mut" style="font-size:13px">الفرق اللي بيطلع في المطابقة من عمولات التحويلات وفودافون كاش وشغل المحل. الزيادة بتنزل ربح في تارجت مدير المحل، والعجز بيتخصم منه، والخزنة بتتظبط بالفرق.</p>
+  <div class="grid g2">
+   <div><label>التاريخ</label><input type="date" id="hd" value="${pre.date || today()}"></div>
+   <div><label>النوع</label><select id="hg"><option value="1">زيادة ➕</option><option value="-1">عجز ➖</option></select></div>
+   <div><label>المبلغ</label><input id="ha" inputmode="decimal" value="${pre.amount ? Math.abs(pre.amount) : ""}"></div>
+   <div><label>العملة</label><select id="hc"><option value="EGP">جنيه</option><option value="SAR">ريال</option></select></div>
+   <div><label>الخزنة / الحساب اللي فيه الفرق</label>${pickerHTML("hacc", pre.acc || st.shopAcc || "", "cash,bank,custody", "اكتب اسم الخزنة…")}</div>
+   <div><label>مدير المحل (ينزل في تارجته)</label><select id="hs">${staffOpts(pre.staffId || shopMgr())}</select></div>
+  </div><label>بيان</label><input id="hn" value="${esc(pre.note || "")}" placeholder="مثلاً: عمولات فودافون كاش وفروق تحويلات">
+  <label class="chk"><input type="checkbox" id="hdef" checked> احفظ الخزنة والموظف كاختيار افتراضي</label><br>
+  <div class="row"><button class="btn" id="hv">حفظ</button><button class="btn g" id="hx">إلغاء</button></div>`, (m, close) => {
+    if (pre.amount < 0) $("#hg", m).value = "-1"; if (pre.cur) $("#hc", m).value = pre.cur;
+    $("#hx", m).onclick = close;
+    let busy = false;
+    $("#hv", m).onclick = async () => {
+      if (busy) return;
+      const amt = num($("#ha", m).value), sg = +$("#hg", m).value, accId = pid($("[name=hacc]", m)), cur = $("#hc", m).value, sid = $("#hs", m).value, date = $("#hd", m).value || today();
+      const note = $("#hn", m).value.trim();
+      if (!amt) return toast("اكتب المبلغ"); if (!accId) return toast("اختار الخزنة من القايمة"); if (!sid) return toast("اختار مدير المحل");
+      if (cur === "SAR" && !sarRate()) return toast("اكتب سعر الريال في الرئيسية الأول");
+      busy = true;
+      try {
+        const id = api.newId("ops");
+        const o = { type: "shop", date, customer: "", sales: [{ acc: accId, cur, amount: r2(sg * amt), note: (sg > 0 ? "زيادة" : "عجز") + (note ? " — " + note : "") }], costs: [], comms: [], pays: [], splits: [], staffId: sid, details: { desc: note }, note, saleRate: cur === "SAR" ? sarRate() : "", buyRate: "", files: [] };
+        const c = calcOp(o);
+        o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: 0, net: c.net, sale: c.sale, cost: c.cost, comms: [] };
+        o.status = "closed"; o.closedDate = date; stampStaff(o);
+        o.no = await api.nextNo("op"); o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email; o.commIds = [];
+        const W = [{ col: "ops", id, data: o }];
+        if ($("#hdef", m).checked && (st.shopAcc !== accId || st.shopStaff !== sid)) W.push({ col: "accMeta", id: "settings", data: { shopAcc: accId, shopStaff: sid }, merge: true });
+        await api.commit(W);
+        toast(`✅ اتسجلت ${sg > 0 ? "زيادة" : "عجز"} ${fmt(amt)} ${CUR[cur]} — ${o.no}`); close(); route(true);
+      } catch (e) { toast(e.message); busy = false; }
+    };
+  });
+}
+function shopCard() {
+  const m = monthOf(today()), L = S.ops.filter(o => o.type === "shop" && monthOf(o.date) === m).sort(byNew), tot = r2(L.reduce((s, o) => s + (o.calc?.net || 0), 0));
+  return `<div class="card"><div class="row"><h2 style="margin:0">🏪 زيادة / عجز المحل — ${monthName(m)}</h2><span class="sp"></span><b class="${tot < 0 ? "neg" : "pos"}">${N(tot)} ج</b><button class="btn o sm" id="shN">+ تسجيل</button></div>
+  ${L.length ? `<br><div class="tw"><table><tr><th>رقم</th><th>اليوم</th><th>الخزنة</th><th>المبلغ</th><th>الموظف</th><th>بيان</th></tr>${L.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.sales?.[0]?.acc))}</td><td>${N(o.sales?.[0]?.amount, (o.calc?.net || 0) < 0 ? "neg" : "pos")} ${o.sales?.[0]?.cur === "SAR" ? "ر" : "ج"}</td><td>${esc(o.staffName || "")}</td><td>${esc(o.note || "")}</td></tr>`).join("")}</table></div>` : `<p class="mut">لسه مفيش تسجيلات الشهر ده</p>`}</div>`;
+}
+
+/* ====================================================================================
+   مكافأة / خصم لكل موظف: fixed amounts added to (or taken from) the month's commission
+   ==================================================================================== */
+function adjModal(st, m) {
+  const closed = S.meta?.["close_" + m]?.status === "done";
+  let adj = [...(st.adj || [])];
+  modal(`<h2>مكافأة / خصم — ${esc(st.name)}</h2><p class="mut" style="font-size:13px">${monthName(m)} · المبلغ بيتضاف على الكوميشن أو يتخصم منه، وبيظهر في المستحق وفي تقفيل الشهر وفي صفحة الموظف.</p>
+   <div id="al"></div>
+   ${closed ? `<p class="warn">الشهر ده اتقفل خلاص — أي مكافأة أو خصم جديد سجّله "قيد عليه/له" على حساب الموظف.</p>` : `<div class="grid g2"><div><label>النوع</label><select id="at"><option value="1">مكافأة ➕</option><option value="-1">خصم ➖</option></select></div><div><label>المبلغ</label><input id="aa" inputmode="decimal"></div></div>
+   <label>السبب</label><input id="an" placeholder="مثلاً: تأخير / شغل زيادة / تارجت إضافي"><br><br>`}
+   <div class="row">${closed ? "" : `<button class="btn" id="as">إضافة</button>`}<button class="btn g" id="ax">قفل</button></div>`, (mm, close) => {
+    const draw = () => {
+      const L = adj.filter(x => x.m === m), t = r2(L.reduce((s, x) => s + num(x.amount), 0));
+      $("#al", mm).innerHTML = L.length ? `<table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>السبب</th><th></th></tr>${L.map(x => `<tr><td class="n">${esc(x.date || "")}</td><td>${num(x.amount) >= 0 ? "مكافأة" : "خصم"}</td><td>${N(x.amount, num(x.amount) < 0 ? "neg" : "pos")}</td><td>${esc(x.note || "")}</td><td>${closed ? "" : `<button class="btn red sm" data-x="${x.id}">✕</button>`}</td></tr>`).join("")}<tr><th colspan="2">الصافي</th><th>${N(t, t < 0 ? "neg" : "pos")}</th><th colspan="2"></th></tr></table><br>` : `<p class="mut">مفيش مكافآت أو خصومات الشهر ده</p>`;
+      $$("[data-x]", mm).forEach(b => b.onclick = async () => { if (!confirm("تمسح البند ده؟")) return; const keep = adj; adj = adj.filter(x => x.id !== b.dataset.x); try { await save(); } catch (e) { adj = keep; toast(e.message); } draw(); });
+    };
+    const save = async () => { await api.commit([{ col: "staff", id: st.id, data: { adj }, merge: true }]); st.adj = adj; };
+    $("#ax", mm).onclick = close;
+    if ($("#as", mm)) $("#as", mm).onclick = async () => {
+      const v = num($("#aa", mm).value), note = $("#an", mm).value.trim();
+      if (!v) return toast("اكتب المبلغ"); if (!note) return toast("اكتب السبب");
+      const keep = adj; adj = adj.concat([{ id: Math.random().toString(36).slice(2, 10), m, amount: r2(+$("#at", mm).value * Math.abs(v)), note, date: today(), by: S.email }]);
+      try { await save(); toast("اتسجل"); $("#aa", mm).value = ""; $("#an", mm).value = ""; } catch (e) { adj = keep; toast(e.message); }
+      draw();
+    };
+    draw();
+  });
+}

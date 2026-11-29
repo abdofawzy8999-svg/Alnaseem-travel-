@@ -1,0 +1,100 @@
+// ملخص اليوم + بيانات النسخة الاحتياطية — shared by the web app (hesabat/app.js) and the nightly job (hesabat/notifier/daily.mjs)
+const n = v => { const x = parseFloat(String(v ?? "").replace(/[,،\s]/g, "")); return isFinite(x) ? x : 0; };
+const r2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
+const MONEY = new Set(["cash", "bank", "custody"]);
+const NOT_PERSON = new Set(["cash", "bank", "custody", "expense", "investor", "equity"]);
+export const fmtN = x => r2(x || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+// every ledger movement (same rules as the app): amt > 0 = عليه / فلوس داخلة, amt < 0 = له / فلوس خارجة
+export function ledger(ops, transfers) {
+  const E = [];
+  const move = (p, date, kind) => {
+    if (!p.from || !p.to) return;
+    const a = n(p.amount), toCur = p.toCur || p.cur, toA = p.toCur && p.toCur !== p.cur ? n(p.toAmount) : a;
+    E.push({ acc: p.from, cur: p.cur, amt: -a, date, kind, pair: p.to });
+    E.push({ acc: p.to, cur: toCur, amt: toA, date, kind, pair: p.from });
+  };
+  for (const op of ops) {
+    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: n(l.amount), date: op.date, kind: "sale", type: op.type }));
+    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -n(l.amount), date: op.date, kind: "cost" }));
+    (op.pays || []).forEach(p => move(p, op.date, "pay"));
+    if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -n(c.amountEGP), date: op.closedDate || op.date, kind: "comm" }));
+  }
+  for (const t of transfers) {
+    if (t.kind === "manual") { if (t.acc) E.push({ acc: t.acc, cur: t.cur, amt: t.side === "debit" ? n(t.amount) : -n(t.amount), date: t.date, kind: "manual", mclose: t.mclose || "" }); }
+    else move(t, t.date, "pay");
+  }
+  return E;
+}
+
+export function daySummary(day, { accounts = [], ops = [], transfers = [], closings = [], settings = {}, staff = [], deletes = 0, edits = 0 }) {
+  const rate = n(settings.sarRate) || 0, kind = {}; accounts.forEach(a => kind[a.id] = a.kind);
+  const toE = (E, S) => r2(E + S * rate);
+  const E = ledger(ops, transfers);
+  // balances at the end of the day
+  const B = {};
+  accounts.forEach(a => { if (a.openEGP || a.openSAR) B[a.id] = { EGP: n(a.openEGP), SAR: n(a.openSAR) }; });
+  E.forEach(e => { if ((e.date || "") > day) return; const b = B[e.acc] = B[e.acc] || { EGP: 0, SAR: 0 }; b[e.cur] = (b[e.cur] || 0) + e.amt; });
+  const pos = { cash: { EGP: 0, SAR: 0 }, in: { EGP: 0, SAR: 0 }, out: { EGP: 0, SAR: 0 } };
+  for (const id in B) {
+    const k = kind[id]; if (!k) continue;
+    for (const c of ["EGP", "SAR"]) {
+      const v = B[id][c] || 0;
+      if (MONEY.has(k)) pos.cash[c] += v;
+      else if (!NOT_PERSON.has(k)) { if (v > 0) pos.in[c] += v; else pos.out[c] -= v; }
+    }
+  }
+  for (const k in pos) { pos[k].EGP = r2(pos[k].EGP); pos[k].SAR = r2(pos[k].SAR); }
+  // operations
+  const real = ops.filter(o => o.type !== "shop");
+  const created = real.filter(o => o.date === day);
+  const closed = real.filter(o => o.status === "closed" && (o.closedDate || o.date) === day);
+  const shopOps = ops.filter(o => o.type === "shop" && o.date === day);
+  const sum = (L, f) => r2(L.reduce((s, o) => s + n(o.calc?.[f]), 0));
+  const month = day.slice(0, 7);
+  const monthClosed = real.filter(o => o.status === "closed" && (o.closedDate || o.date || "").slice(0, 7) === month);
+  // money movements of the day
+  const coll = { EGP: 0, SAR: 0 }, paid = { EGP: 0, SAR: 0 };
+  let exp = 0;
+  E.forEach(e => {
+    if (e.date !== day) return;
+    if (e.kind === "pay" && MONEY.has(kind[e.acc]) && !MONEY.has(kind[e.pair])) { if (e.amt > 0) coll[e.cur] += e.amt; else if (kind[e.pair] !== "expense") paid[e.cur] -= e.amt; }
+    if (kind[e.acc] === "expense" && e.kind !== "cost" && !e.mclose && e.amt > 0) exp += e.cur === "SAR" ? e.amt * rate : e.amt;
+  });
+  // staff profit closed today
+  const sName = id => staff.find(s => s.id === id)?.name || "";
+  const byStaff = {};
+  closed.concat(shopOps).forEach(o => (o.shares || []).forEach(sh => { const nm = sName(sh.sid); if (nm) byStaff[nm] = r2((byStaff[nm] || 0) + n(sh.amount)); }));
+  const cl = closings.find(c => c.id === day);
+  return {
+    day, rate,
+    created: { n: created.length, sale: sum(created, "saleE"), net: sum(created, "net") },
+    closed: { n: closed.length, sale: sum(closed, "saleE"), net: sum(closed, "net") },
+    shop: { n: shopOps.length, net: sum(shopOps, "net") },
+    month: { n: monthClosed.length, net: sum(monthClosed, "net") },
+    coll: { EGP: r2(coll.EGP), SAR: r2(coll.SAR) }, paid: { EGP: r2(paid.EGP), SAR: r2(paid.SAR) }, exp: r2(exp),
+    open: ops.filter(o => o.status !== "closed").length,
+    pos, cashE: toE(pos.cash.EGP, pos.cash.SAR), inE: toE(pos.in.EGP, pos.in.SAR), outE: toE(pos.out.EGP, pos.out.SAR),
+    closing: cl ? { diffE: n(cl.diffE), diffS: n(cl.diffS), by: cl.by || "" } : null,
+    byStaff, deletes, edits
+  };
+}
+
+const two = o => `${fmtN(o.EGP)} ج${o.SAR ? ` + ${fmtN(o.SAR)} ر` : ""}`;
+// short lines for a phone notification / WhatsApp message
+export function summaryLines(s) {
+  const L = [];
+  L.push(`عمليات جديدة ${s.created.n} (بيع ${fmtN(s.created.sale)} ج) · اتقفل ${s.closed.n} بربح ${fmtN(s.closed.net)} ج`);
+  L.push(`اتحصّل ${two(s.coll)} · اتدفع ${two(s.paid)} · مصروفات ${fmtN(s.exp)} ج`);
+  if (s.shop.n) L.push(`${s.shop.net >= 0 ? "زيادة" : "عجز"} المحل ${fmtN(Math.abs(s.shop.net))} ج`);
+  L.push(`الخزن ${two(s.pos.cash)} · لينا ${fmtN(s.inE)} · علينا ${fmtN(s.outE)} ج`);
+  L.push(s.closing ? (s.closing.diffE || s.closing.diffS ? `تقفيل الخزنة: فرق ${fmtN(s.closing.diffE)} ج${s.closing.diffS ? " و " + fmtN(s.closing.diffS) + " ر" : ""}` : "تقفيل الخزنة: مظبوط ✅") : "⚠️ متعملش تقفيل الخزنة النهارده");
+  L.push(`ربح الشهر لحد دلوقتي ${fmtN(s.month.net)} ج · مفتوحة ${s.open}`);
+  if (s.deletes) L.push(`🗑️ اتحذف ${s.deletes} حاجة النهارده — راجع سجل التعديلات`);
+  return L;
+}
+
+// what goes into a backup
+export const BACKUP_COLS = ["accounts", "ops", "transfers", "staff", "accMeta", "closings"];
+export const CHUNK = 250000;
+export function splitChunks(str) { const P = []; for (let i = 0; i < str.length; i += CHUNK) P.push(str.slice(i, i + CHUNK)); return P.length ? P : [""]; }
