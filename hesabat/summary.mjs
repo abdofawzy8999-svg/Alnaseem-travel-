@@ -86,7 +86,7 @@ export function summaryLines(s) {
   const L = [];
   L.push(`عمليات جديدة ${s.created.n} (بيع ${fmtN(s.created.sale)} ج) · اتقفل ${s.closed.n} بربح ${fmtN(s.closed.net)} ج`);
   L.push(`اتحصّل ${two(s.coll)} · اتدفع ${two(s.paid)} · مصروفات ${fmtN(s.exp)} ج`);
-  if (s.shop.n) L.push(`${s.shop.net >= 0 ? "زيادة" : "عجز"} المحل ${fmtN(Math.abs(s.shop.net))} ج`);
+  if (s.shop.n) L.push(`${s.shop.net >= 0 ? "زيادة" : "عجز"} في الحسابات ${fmtN(Math.abs(s.shop.net))} ج`);
   L.push(`الخزن ${two(s.pos.cash)} · لينا ${fmtN(s.inE)} · علينا ${fmtN(s.outE)} ج`);
   L.push(s.closing ? (s.closing.diffE || s.closing.diffS ? `تقفيل الخزنة: فرق ${fmtN(s.closing.diffE)} ج${s.closing.diffS ? " و " + fmtN(s.closing.diffS) + " ر" : ""}` : "تقفيل الخزنة: مظبوط ✅") : "⚠️ متعملش تقفيل الخزنة النهارده");
   L.push(`ربح الشهر لحد دلوقتي ${fmtN(s.month.net)} ج · مفتوحة ${s.open}`);

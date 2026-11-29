@@ -16,7 +16,7 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).
 const clean = o => JSON.parse(JSON.stringify(o));
 const CUR = { EGP: "جنيه", SAR: "ريال" };
 const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات", investor: "مستثمر", equity: "حقوق ملكية / المالك" };
-const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة/عجز المحل" };
+const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
 const DETAILS = {
   ticket: [["pax", "اسم المسافر"], ["mobile", "موبايل المسافر"], ["pnr", "PNR"], ["route", "خط السير"], ["airline", "شركة الطيران"], ["travelDate", "تاريخ السفر", "date"]],
@@ -457,7 +457,7 @@ function viewHome() {
   const cur = monthFigures(m, E), prev = monthFigures(prevMonth(m), E);
   const two = o => `${N(o.EGP)} ج${o.SAR ? `<br><small>${N(o.SAR)} ر</small>` : ""}`;
   const AL = alerts(B, L);
-  $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><button class="btn" id="aiH">✨ إدخال بالكلام</button><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button><button class="btn g" id="nx">💱 تحويل عملة</button><button class="btn g" id="ne">📝 قيد عليه/له</button><button class="btn g" id="nsh">🏪 زيادة/عجز المحل</button></div>
+  $("#view").innerHTML = `<div class="row"><h1>الرئيسية</h1><span class="sp"></span><button class="btn" id="aiH">✨ إدخال بالكلام</button><a class="btn o" href="#/op/new">+ عملية جديدة</a><button class="btn g" id="nt">تحويل جديد</button><button class="btn g" id="nx">💱 تحويل عملة</button><button class="btn g" id="ne">📝 قيد عليه/له</button><button class="btn g" id="nsh">⚖️ زيادة / عجز</button></div>
   ${AL.length ? `<div class="card alerts"><h2>تنبيهات</h2>${AL.map(a => `<div>${a}</div>`).join("")}</div>` : ""}
   <div class="card"><div class="row"><h2 style="margin:0">المركز المالي دلوقتي</h2><span class="sp"></span><label style="margin:0">سعر الريال للتقارير</label><input id="rate" style="width:100px" inputmode="decimal" value="${rate || ""}"><button class="btn sm g" id="rateS">حفظ</button></div><br>
    <div class="tabs" id="pcm" style="margin:10px 0">${[["all", "الكل بالجنيه"], ["EGP", "جنيه بس"], ["SAR", "ريال بس"]].map(([k, t]) => `<button data-m="${k}" class="${posMode() === k ? "on" : ""}">${t}</button>`).join("")}</div>
@@ -947,7 +947,7 @@ function viewClose() {
     $("#tsE").innerHTML = N(T.sE); $("#taE").innerHTML = N(T.aE); $("#tdE").innerHTML = N(T.aE - T.sE, T.aE < T.sE ? "neg" : "pos");
     $("#tsS").innerHTML = N(T.sS); $("#taS").innerHTML = N(T.aS); $("#tdS").innerHTML = N(T.aS - T.sS, T.aS < T.sS ? "neg" : "pos");
     const dif = items.flatMap(i => [["EGP", i.diffE], ["SAR", i.diffS]].filter(([, d]) => Math.abs(d) > 0.009).map(([cur, d]) => ({ acc: i.acc, name: i.name, cur, d })));
-    $("#shd").innerHTML = dif.length ? `<p class="mut" style="margin:10px 0 4px">لو الفرق ده زيادة أو عجز من شغل المحل (عمولات تحويلات / فودافون كاش…) سجّله عشان ينزل في تارجت مدير المحل والخزنة تتظبط:</p><div class="row">${dif.map((x, k) => `<button type="button" class="btn g sm" data-sh="${k}">🏪 ${esc(x.name)}: ${x.d > 0 ? "زيادة" : "عجز"} ${fmt(Math.abs(x.d))} ${x.cur === "SAR" ? "ر" : "ج"}</button>`).join("")}</div><br>` : "";
+    $("#shd").innerHTML = dif.length ? `<p class="mut" style="margin:10px 0 4px">لو الفرق ده زيادة أو عجز (عمولات تحويلات / فودافون كاش / فروق…) سجّله عشان ينزل في تارجت الموظف المسؤول والخزنة تتظبط:</p><div class="row">${dif.map((x, k) => `<button type="button" class="btn g sm" data-sh="${k}">⚖️ ${esc(x.name)}: ${x.d > 0 ? "زيادة" : "عجز"} ${fmt(Math.abs(x.d))} ${x.cur === "SAR" ? "ر" : "ج"}</button>`).join("")}</div><br>` : "";
     $$("#shd [data-sh]").forEach(b => b.onclick = () => { const x = dif[+b.dataset.sh]; shopModal({ acc: x.acc, amount: x.d, cur: x.cur, note: "فرق تقفيل الخزنة " + today() }); });
     return { items, sysE: r2(T.sE), actE: r2(T.aE), diffE: r2(T.aE - T.sE), sysS: r2(T.sS), actS: r2(T.aS), diffS: r2(T.aS - T.sS) };
   };
@@ -2146,7 +2146,7 @@ function logModal(l) {
    النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
    ==================================================================================== */
 let SUMM = null;
-const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=1");
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=2");
 function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
 function downloadText(name, text, type = "application/json") {
   const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
@@ -2231,7 +2231,7 @@ async function viewDaily() {
    <div class="stat"><span>فلوس اتحصّلت</span><b class="pos">${two(s.coll)}</b></div>
    <div class="stat"><span>فلوس اتدفعت (موردين وغيره)</span><b class="neg">${two(s.paid)}</b></div>
    <div class="stat"><span>مصروفات</span><b class="neg">${N(s.exp)} ج</b></div>
-   <div class="stat"><span>زيادة / عجز المحل</span><b class="${s.shop.net < 0 ? "neg" : "pos"}">${N(s.shop.net)} ج</b></div>
+   <div class="stat"><span>زيادة / عجز</span><b class="${s.shop.net < 0 ? "neg" : "pos"}">${N(s.shop.net)} ج</b></div>
    <div class="stat"><span>تقفيل الخزنة</span><b>${s.closing ? (s.closing.diffE || s.closing.diffS ? `<span class="${s.closing.diffE < 0 ? "neg" : "pos"}">فرق ${fmt(s.closing.diffE)} ج</span>` : "مظبوط ✅") : `<span class="neg">متعملش</span>`}</b></div>
    <div class="stat"><span>ربح الشهر لحد اليوم ده</span><b class="pos">${N(s.month.net)} ج</b><small class="mut">${s.month.n} عملية · مفتوحة دلوقتي ${s.open}</small></div>
   </div><br>
@@ -2329,14 +2329,14 @@ function waStatement(a) {
 const shopMgr = () => SET().shopStaff || (S.staff || []).find(x => /[اأ]شرف/.test(x.name))?.id || "";
 function shopModal(pre = {}) {
   const st = SET();
-  modal(`<h2>🏪 زيادة / عجز المحل</h2><p class="mut" style="font-size:13px">الفرق اللي بيطلع في المطابقة من عمولات التحويلات وفودافون كاش وشغل المحل. الزيادة بتنزل ربح في تارجت مدير المحل، والعجز بيتخصم منه، والخزنة بتتظبط بالفرق.</p>
+  modal(`<h2>⚖️ زيادة / عجز</h2><p class="mut" style="font-size:13px">أي فرق بيطلع في المطابقة (عمولات تحويلات، فودافون كاش، فروق…). الزيادة بتنزل ربح في تارجت الموظف اللي تختاره وبتزوّد كوميشنه، والعجز بيتخصم من تارجته وكوميشنه. والخزنة بتتظبط بالفرق.</p>
   <div class="grid g2">
    <div><label>التاريخ</label><input type="date" id="hd" value="${pre.date || today()}"></div>
    <div><label>النوع</label><select id="hg"><option value="1">زيادة ➕</option><option value="-1">عجز ➖</option></select></div>
    <div><label>المبلغ</label><input id="ha" inputmode="decimal" value="${pre.amount ? Math.abs(pre.amount) : ""}"></div>
    <div><label>العملة</label><select id="hc"><option value="EGP">جنيه</option><option value="SAR">ريال</option></select></div>
    <div><label>الخزنة / الحساب اللي فيه الفرق</label>${pickerHTML("hacc", pre.acc || st.shopAcc || "", "cash,bank,custody", "اكتب اسم الخزنة…")}</div>
-   <div><label>مدير المحل (ينزل في تارجته)</label><select id="hs">${staffOpts(pre.staffId || shopMgr())}</select></div>
+   <div><label>الموظف (تنزل في تارجته)</label><select id="hs">${staffOpts(pre.staffId || shopMgr())}</select></div>
   </div><label>بيان</label><input id="hn" value="${esc(pre.note || "")}" placeholder="مثلاً: عمولات فودافون كاش وفروق تحويلات">
   <label class="chk"><input type="checkbox" id="hdef" checked> احفظ الخزنة والموظف كاختيار افتراضي</label><br>
   <div class="row"><button class="btn" id="hv">حفظ</button><button class="btn g" id="hx">إلغاء</button></div>`, (m, close) => {
@@ -2347,7 +2347,7 @@ function shopModal(pre = {}) {
       if (busy) return;
       const amt = num($("#ha", m).value), sg = +$("#hg", m).value, accId = pid($("[name=hacc]", m)), cur = $("#hc", m).value, sid = $("#hs", m).value, date = $("#hd", m).value || today();
       const note = $("#hn", m).value.trim();
-      if (!amt) return toast("اكتب المبلغ"); if (!accId) return toast("اختار الخزنة من القايمة"); if (!sid) return toast("اختار مدير المحل");
+      if (!amt) return toast("اكتب المبلغ"); if (!accId) return toast("اختار الخزنة من القايمة"); if (!sid) return toast("اختار الموظف");
       if (cur === "SAR" && !sarRate()) return toast("اكتب سعر الريال في الرئيسية الأول");
       busy = true;
       try {
@@ -2367,7 +2367,7 @@ function shopModal(pre = {}) {
 }
 function shopCard() {
   const m = monthOf(today()), L = S.ops.filter(o => o.type === "shop" && monthOf(o.date) === m).sort(byNew), tot = r2(L.reduce((s, o) => s + (o.calc?.net || 0), 0));
-  return `<div class="card"><div class="row"><h2 style="margin:0">🏪 زيادة / عجز المحل — ${monthName(m)}</h2><span class="sp"></span><b class="${tot < 0 ? "neg" : "pos"}">${N(tot)} ج</b><button class="btn o sm" id="shN">+ تسجيل</button></div>
+  return `<div class="card"><div class="row"><h2 style="margin:0">⚖️ زيادة / عجز — ${monthName(m)}</h2><span class="sp"></span><b class="${tot < 0 ? "neg" : "pos"}">${N(tot)} ج</b><button class="btn o sm" id="shN">+ تسجيل</button></div>
   ${L.length ? `<br><div class="tw"><table><tr><th>رقم</th><th>اليوم</th><th>الخزنة</th><th>المبلغ</th><th>الموظف</th><th>بيان</th></tr>${L.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.sales?.[0]?.acc))}</td><td>${N(o.sales?.[0]?.amount, (o.calc?.net || 0) < 0 ? "neg" : "pos")} ${o.sales?.[0]?.cur === "SAR" ? "ر" : "ج"}</td><td>${esc(o.staffName || "")}</td><td>${esc(o.note || "")}</td></tr>`).join("")}</table></div>` : `<p class="mut">لسه مفيش تسجيلات الشهر ده</p>`}</div>`;
 }
 
