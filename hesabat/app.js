@@ -80,16 +80,17 @@ async function firebaseApi() {
       AIM = AIM || await SDK("ai");
       const names = CFG.aiModels || ["gemini-flash-lite-latest", "gemini-flash-latest"];
       let last;
-      // Flash with "thinking" turned off: same reading quality, several times faster; Flash-Lite as fallback
-      const tries = [[names[names.length - 1], true], [names[0], true], [names[names.length - 1], false]];
-      for (const [name, fast] of tries) {
+      // measured on this project: Flash-Lite answers in ~1s, while gemini-flash-latest often hangs > 40s.
+      // so Flash-Lite goes first, the bigger model is only a short-timeout fallback
+      const lite = names.find(n => /lite/.test(n)) || "gemini-flash-lite-latest", big = names.find(n => !/lite/.test(n)) || "gemini-flash-latest";
+      const tries = [[lite, 25000], [big, 30000]];
+      for (const [name, ms] of tries) {
         for (let k = 0; k < 2; k++) {
           try {
             const ai = AIM.getAI(app, { backend: new AIM.GoogleAIBackend() });
-            const gc = { responseMimeType: "application/json", temperature: 0 }; if (fast) gc.thinkingConfig = { thinkingBudget: 0 };
-            const m = AIM.getGenerativeModel(ai, { model: name, generationConfig: gc }, { timeout: 45000 });
-            const r = await m.generateContent(parts); return r.response.text();
-          } catch (e) { last = e; const msg = String(e?.message || ""); if (/\[(429|500|503)|overloaded|unavailable|high demand/i.test(msg)) { await new Promise(r => setTimeout(r, 1500 * (k + 1))); continue; } break; }
+            const m = AIM.getGenerativeModel(ai, { model: name, generationConfig: { responseMimeType: "application/json", temperature: 0 } }, { timeout: ms });
+            const r = await Promise.race([m.generateContent(parts), new Promise((_, j) => setTimeout(() => j(new Error("timeout")), ms))]); return r.response.text();
+          } catch (e) { last = e; const msg = String(e?.message || ""); if (/\[(429|500|503)|overloaded|unavailable|high demand/i.test(msg)) { await new Promise(r => setTimeout(r, 1200 * (k + 1))); continue; } break; }
         }
       }
       throw last;
