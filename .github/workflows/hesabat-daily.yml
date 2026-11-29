@@ -1,0 +1,39 @@
+name: hesabat-daily
+on:
+  schedule:
+    - cron: "40 20 * * *"   # ~10:40 PM Cairo — nightly backup + daily summary
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "backup | summary | (empty = both)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: hesabat-daily
+  cancel-in-progress: false
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/653351622764/locations/global/workloadIdentityPools/github/providers/github
+          service_account: rihlat-notifier@naseem-rihlat.iam.gserviceaccount.com
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install libraries
+        working-directory: hesabat/notifier
+        run: npm i --no-save --no-package-lock @google-cloud/firestore google-auth-library
+      - name: Backup + summary
+        working-directory: hesabat/notifier
+        env:
+          FIREBASE_PROJECT: naseem-rihlat
+          ONLY: ${{ github.event.inputs.only }}
+          APP_URL: https://abdofawzy8999-svg.github.io/Alnaseem-travel-/hesabat/
+        run: node daily.mjs
