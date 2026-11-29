@@ -80,11 +80,14 @@ async function firebaseApi() {
       AIM = AIM || await SDK("ai");
       const names = CFG.aiModels || ["gemini-flash-lite-latest", "gemini-flash-latest"];
       let last;
-      for (const name of names.slice().reverse()) { // stronger model first for accuracy
+      // Flash with "thinking" turned off: same reading quality, several times faster; Flash-Lite as fallback
+      const tries = [[names[names.length - 1], true], [names[0], true], [names[names.length - 1], false]];
+      for (const [name, fast] of tries) {
         for (let k = 0; k < 2; k++) {
           try {
             const ai = AIM.getAI(app, { backend: new AIM.GoogleAIBackend() });
-            const m = AIM.getGenerativeModel(ai, { model: name, generationConfig: { responseMimeType: "application/json", temperature: 0 } }, { timeout: 60000 });
+            const gc = { responseMimeType: "application/json", temperature: 0 }; if (fast) gc.thinkingConfig = { thinkingBudget: 0 };
+            const m = AIM.getGenerativeModel(ai, { model: name, generationConfig: gc }, { timeout: 45000 });
             const r = await m.generateContent(parts); return r.response.text();
           } catch (e) { last = e; const msg = String(e?.message || ""); if (/\[(429|500|503)|overloaded|unavailable|high demand/i.test(msg)) { await new Promise(r => setTimeout(r, 1500 * (k + 1))); continue; } break; }
         }
@@ -695,12 +698,12 @@ function commMirror(o, cm, id) {
   const a = acc(cm.acc) || {};
   return { email: (a.email || "").toLowerCase(), acc: cm.acc, accName: a.name || "", opId: id, opNo: o.no, type: o.type, date: o.date, amountEGP: cm.amountEGP, mode: cm.mode, value: cm.value, status: o.status, closedDate: o.closedDate || "" };
 }
-async function compress(file) {
+async function compress(file, maxSide = 1600) {
   if (file.type === "application/pdf") {
     if (file.size > 700000) throw new Error("ملف PDF أكبر من 700KB — ارفعه كصورة");
     return await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
   }
-  const img = await createImageBitmap(file); let w = img.width, h = img.height; const M = 1600;
+  const img = await createImageBitmap(file); let w = img.width, h = img.height; const M = maxSide;
   if (Math.max(w, h) > M) { const k = M / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const x = cv.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
   let q = .82, d; do { d = cv.toDataURL("image/jpeg", q); q -= .12; } while (d.length > 850000 && q > .2);
@@ -1091,11 +1094,12 @@ function aiModal() {
       const text = $("#aiT", m).value.trim(), files = [...$("#aiF", m).files];
       if (!text && !files.length) return toast("اكتب العملية أو ارفع صورة");
       if (files.length > 10) return toast("أقصى حاجة 10 ملفات مرة واحدة");
-      $("#aiGo", m).disabled = true; $("#aiS", m).textContent = "⏳ جاري القراءة…";
+      $("#aiGo", m).disabled = true; const t0 = Date.now(); $("#aiS", m).textContent = "⏳ جاري القراءة…";
+      const tick = setInterval(() => { if (!m.isConnected) return clearInterval(tick); const el = $("#aiS", m); if (el && el.textContent.startsWith("⏳")) el.textContent = `⏳ جاري القراءة… ${Math.round((Date.now() - t0) / 1000)} ث`; }, 1000);
       try {
         const parts = [{ text: aiPrompt(text) }];
         const att = [];
-        for (const file of files) { const d = await compress(file); att.push({ name: file.name, data: d }); parts.push({ inlineData: { mimeType: d.slice(5, d.indexOf(";")), data: d.split(",")[1] } }); }
+        for (const file of files) { const d = await compress(file, 1280); att.push({ name: file.name, data: d }); parts.push({ inlineData: { mimeType: d.slice(5, d.indexOf(";")), data: d.split(",")[1] } }); }
         if (att.length > 1) parts[0].text += `\n(${att.length} attached files belong to the SAME operation/transfer: combine them — e.g. several receipts are several payments, add them all.)`;
         const raw = await api.ai(parts);
         const j = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim());
@@ -1105,7 +1109,7 @@ function aiModal() {
   });
 }
 function aiPrompt(text) {
-  const list = S.accounts.slice(0, 600).map(a => `${a.name}|${a.phone || ""}|${a.kind}`).join("\n");
+  const list = [...S.accounts].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)).slice(0, 400).map(a => a.phone ? `${a.name}|${a.phone}|${a.kind}` : `${a.name}||${a.kind}`).join("\n");
   return `You are the data-entry assistant of an Egyptian travel agency accounting system (النسيم - إبتاح ترافيل). Today is ${today()}.
 Read the user's Arabic (Egyptian) message and/or the attached image (ticket, visa, hotel voucher, bank/InstaPay receipt) and return ONLY JSON.
 Currencies: "EGP" (جنيه/ج/مصري) or "SAR" (ريال/ر/سعودي). Numbers in western digits.
