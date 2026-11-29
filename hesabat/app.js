@@ -2326,7 +2326,8 @@ function waStatement(a) {
    زيادة / عجز المحل: daily over/short found while matching the shop cash (fees, Vodafone Cash...).
    Saved as a closed operation of type "shop" → profit (or loss) in the shop manager's target.
    ==================================================================================== */
-const shopMgr = () => SET().shopStaff || (S.staff || []).find(x => /[اأ]شرف/.test(x.name))?.id || "";
+const shopMgr = () => { const v = SET().shopStaff; return v === "__co" ? "" : v || (S.staff || []).find(x => /[اأ]شرف/.test(x.name))?.id || ""; };
+const shopSplitLine = (l = {}) => `<div class="row hsp" style="gap:6px;margin-top:6px"><select name="ssid" style="flex:2;min-width:120px">${staffOpts(l.sid)}</select><select name="smode" style="flex:1;min-width:110px"><option value="profit">% من المبلغ</option><option value="fixed" ${l.mode === "fixed" ? "selected" : ""}>مبلغ ثابت</option></select><input name="sval" inputmode="decimal" placeholder="القيمة" style="flex:1;min-width:80px" value="${l.value ? Math.abs(l.value) : ""}"><button type="button" class="btn red sm" data-rmsp>✕</button></div>`;
 function shopModal(pre = {}) {
   const st = SET();
   modal(`<h2>⚖️ زيادة / عجز</h2><p class="mut" style="font-size:13px">أي فرق بيطلع في المطابقة (عمولات تحويلات، فودافون كاش، فروق…). الزيادة بتنزل ربح في تارجت الموظف اللي تختاره وبتزوّد كوميشنه، والعجز بيتخصم من تارجته وكوميشنه. والخزنة بتتظبط بالفرق.</p>
@@ -2336,29 +2337,41 @@ function shopModal(pre = {}) {
    <div><label>المبلغ</label><input id="ha" inputmode="decimal" value="${pre.amount ? Math.abs(pre.amount) : ""}"></div>
    <div><label>العملة</label><select id="hc"><option value="EGP">جنيه</option><option value="SAR">ريال</option></select></div>
    <div><label>الخزنة / الحساب اللي فيه الفرق</label>${pickerHTML("hacc", pre.acc || st.shopAcc || "", "cash,bank,custody", "اكتب اسم الخزنة…")}</div>
-   <div><label>الموظف (تنزل في تارجته)</label><select id="hs">${staffOpts(pre.staffId || shopMgr())}</select></div>
-  </div><label>بيان</label><input id="hn" value="${esc(pre.note || "")}" placeholder="مثلاً: عمولات فودافون كاش وفروق تحويلات">
-  <label class="chk"><input type="checkbox" id="hdef" checked> احفظ الخزنة والموظف كاختيار افتراضي</label><br>
+   <div><label>تنزل في تارجت</label><select id="hs">${staffOpts(pre.staffId ?? shopMgr(), "🏢 الشركة (مش لموظف)")}</select></div>
+  </div>
+  <label>نصيب لموظف تاني <small class="mut">(نسبة من المبلغ أو مبلغ ثابت — بيتخصم من نصيب اللي فوق)</small></label><div id="hsps"></div>
+  <button type="button" class="btn g sm" id="hspa" style="margin-top:6px">+ إضافة نصيب</button><div id="hspi" class="mut" style="font-size:13px;margin-top:6px"></div><label>بيان</label><input id="hn" value="${esc(pre.note || "")}" placeholder="مثلاً: عمولات فودافون كاش وفروق تحويلات">
+  <label class="chk"><input type="checkbox" id="hdef" checked> احفظ الخزنة واختيار التارجت كافتراضي</label><br>
   <div class="row"><button class="btn" id="hv">حفظ</button><button class="btn g" id="hx">إلغاء</button></div>`, (m, close) => {
     if (pre.amount < 0) $("#hg", m).value = "-1"; if (pre.cur) $("#hc", m).value = pre.cur;
     $("#hx", m).onclick = close;
+    const readSplits = sg => $$("#hsps .hsp", m).map(r => ({ sid: r.querySelector("[name=ssid]").value, mode: r.querySelector("[name=smode]").value, value: num(r.querySelector("[name=sval]").value) })).filter(x => x.sid && x.value).map(x => ({ ...x, value: x.mode === "fixed" ? r2(sg * Math.abs(x.value)) : Math.abs(x.value) }));
+    const info = () => {
+      const amt = num($("#ha", m).value), sg = +$("#hg", m).value, cur = $("#hc", m).value, net = r2(sg * amt * (cur === "SAR" ? sarRate() || 0 : 1));
+      const sh = staffShares({ staffId: $("#hs", m).value, splits: readSplits(sg) }, net);
+      const main = $("#hs", m).value, other = sh.filter(x => x.split).reduce((s, x) => s + x.amount, 0);
+      $("#hspi", m).innerHTML = amt ? `التوزيع: ${sh.map(x => `${esc(staffBy(x.sid)?.name || "")} ${fmt(x.amount)}`).join(" · ")}${!main ? `${sh.length ? " · " : ""}الشركة ${fmt(net - other)}` : ""} ج` : "";
+    };
+    $("#hspa", m).onclick = () => { $("#hsps", m).insertAdjacentHTML("beforeend", shopSplitLine()); info(); };
+    $("#hsps", m).onclick = e => { if (e.target.closest("[data-rmsp]")) { e.target.closest(".hsp").remove(); info(); } };
+    m.addEventListener("input", info); m.addEventListener("change", info); (pre.splits || []).forEach(l => $("#hsps", m).insertAdjacentHTML("beforeend", shopSplitLine(l))); info();
     let busy = false;
     $("#hv", m).onclick = async () => {
       if (busy) return;
       const amt = num($("#ha", m).value), sg = +$("#hg", m).value, accId = pid($("[name=hacc]", m)), cur = $("#hc", m).value, sid = $("#hs", m).value, date = $("#hd", m).value || today();
       const note = $("#hn", m).value.trim();
-      if (!amt) return toast("اكتب المبلغ"); if (!accId) return toast("اختار الخزنة من القايمة"); if (!sid) return toast("اختار الموظف");
+      if (!amt) return toast("اكتب المبلغ"); if (!accId) return toast("اختار الخزنة من القايمة"); const splits = readSplits(sg); if (splits.some(x => x.sid === sid)) return toast("نفس الموظف متكرر في النصيب");
       if (cur === "SAR" && !sarRate()) return toast("اكتب سعر الريال في الرئيسية الأول");
       busy = true;
       try {
         const id = api.newId("ops");
-        const o = { type: "shop", date, customer: "", sales: [{ acc: accId, cur, amount: r2(sg * amt), note: (sg > 0 ? "زيادة" : "عجز") + (note ? " — " + note : "") }], costs: [], comms: [], pays: [], splits: [], staffId: sid, details: { desc: note }, note, saleRate: cur === "SAR" ? sarRate() : "", buyRate: "", files: [] };
+        const o = { type: "shop", date, customer: "", sales: [{ acc: accId, cur, amount: r2(sg * amt), note: (sg > 0 ? "زيادة" : "عجز") + (note ? " — " + note : "") }], costs: [], comms: [], pays: [], splits, staffId: sid, details: { desc: note }, note, saleRate: cur === "SAR" ? sarRate() : "", buyRate: "", files: [] };
         const c = calcOp(o);
         o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: 0, net: c.net, sale: c.sale, cost: c.cost, comms: [] };
         o.status = "closed"; o.closedDate = date; stampStaff(o);
         o.no = await api.nextNo("op"); o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email; o.commIds = [];
         const W = [{ col: "ops", id, data: o }];
-        if ($("#hdef", m).checked && (st.shopAcc !== accId || st.shopStaff !== sid)) W.push({ col: "accMeta", id: "settings", data: { shopAcc: accId, shopStaff: sid }, merge: true });
+        if ($("#hdef", m).checked && (st.shopAcc !== accId || st.shopStaff !== (sid || "__co"))) W.push({ col: "accMeta", id: "settings", data: { shopAcc: accId, shopStaff: sid || "__co" }, merge: true });
         await api.commit(W);
         toast(`✅ اتسجلت ${sg > 0 ? "زيادة" : "عجز"} ${fmt(amt)} ${CUR[cur]} — ${o.no}`); close(); route(true);
       } catch (e) { toast(e.message); busy = false; }
@@ -2368,7 +2381,7 @@ function shopModal(pre = {}) {
 function shopCard() {
   const m = monthOf(today()), L = S.ops.filter(o => o.type === "shop" && monthOf(o.date) === m).sort(byNew), tot = r2(L.reduce((s, o) => s + (o.calc?.net || 0), 0));
   return `<div class="card"><div class="row"><h2 style="margin:0">⚖️ زيادة / عجز — ${monthName(m)}</h2><span class="sp"></span><b class="${tot < 0 ? "neg" : "pos"}">${N(tot)} ج</b><button class="btn o sm" id="shN">+ تسجيل</button></div>
-  ${L.length ? `<br><div class="tw"><table><tr><th>رقم</th><th>اليوم</th><th>الخزنة</th><th>المبلغ</th><th>الموظف</th><th>بيان</th></tr>${L.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.sales?.[0]?.acc))}</td><td>${N(o.sales?.[0]?.amount, (o.calc?.net || 0) < 0 ? "neg" : "pos")} ${o.sales?.[0]?.cur === "SAR" ? "ر" : "ج"}</td><td>${esc(o.staffName || "")}</td><td>${esc(o.note || "")}</td></tr>`).join("")}</table></div>` : `<p class="mut">لسه مفيش تسجيلات الشهر ده</p>`}</div>`;
+  ${L.length ? `<br><div class="tw"><table><tr><th>رقم</th><th>اليوم</th><th>الخزنة</th><th>المبلغ</th><th>لمين</th><th>بيان</th></tr>${L.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.sales?.[0]?.acc))}</td><td>${N(o.sales?.[0]?.amount, (o.calc?.net || 0) < 0 ? "neg" : "pos")} ${o.sales?.[0]?.cur === "SAR" ? "ر" : "ج"}</td><td>${esc([o.staffId ? staffBy(o.staffId)?.name || o.staffName : "الشركة", ...(o.splits || []).map(x => `${staffBy(x.sid)?.name || ""} ${x.mode === "fixed" ? fmt(Math.abs(x.value)) : x.value + "%"}`)].join(" + "))}</td><td>${esc(o.note || "")}</td></tr>`).join("")}</table></div>` : `<p class="mut">لسه مفيش تسجيلات الشهر ده</p>`}</div>`;
 }
 
 /* ====================================================================================
