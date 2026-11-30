@@ -1894,7 +1894,7 @@ async function doMonthClose(m, auto) {
     toast(`✅ اتقفل ${monthName(m)} واتوزعت الأرباح`); return true;
   } catch (e) { await api.commit([{ col: "accMeta", id: "close_" + m, del: true }]).catch(() => { }); toast("فشل التقفيل: " + e.message); return false; }
 }
-function pendingMonths() { const L = [], cur = monthOf(today()); let m = SET().closeFrom || "2026-11"; while (m < cur) { if (!S.meta?.["close_" + m]) L.push(m); m = nextMonth(m); } return L; }
+function pendingMonths() { const L = [], cur = monthOf(today()); let m = SET().closeFrom || "2026-12"; while (m < cur) { if (!S.meta?.["close_" + m]) L.push(m); m = nextMonth(m); } return L; }
 // runs when the app opens: closes every month that ended and wasn't closed yet
 async function autoClose() { if (S.role !== "full" || !S.staff?.length) return; for (const m of pendingMonths()) await doMonthClose(m, true); }
 
@@ -2007,9 +2007,11 @@ function viewCloses() {
   $("#view").innerHTML = `<h1>تقفيل الشهور</h1>
   <div class="card"><p>كل شهر بيتقفل لوحده بعد 12 بالليل آخر يوم فيه، أول ما أي حد يفتح النظام. الأرقام بتتحسب لحد آخر يوم في الشهر بالظبط:</p>
   <ul class="mut"><li>رواتب الموظفين + الكوميشن بتنزل في حساب كل موظف "له"، وبتتسجل مصروف.</li><li>المصروفات الثابتة بتتسجل، وكل بند بيتحط في حسابه "له" لحد ما تدفعه.</li><li>أرباح المستثمرين بتنزل في حساباتهم "له".</li><li>راتب المدير + صافي أرباح الشركة بينزلوا في حساب المالك.</li><li>الشهر الجديد بيبدأ من الصفر.</li></ul>
+  <p class="row" style="gap:8px">التقفيل التلقائي شغال من شهر: <b>${monthName(SET().closeFrom || "2026-12")}</b>${S.email === OWNER ? ` <input type="month" id="cfm" value="${SET().closeFrom || "2026-12"}" style="width:auto"><button class="btn g sm" id="cfs">حفظ</button>` : ""}<small class="mut">الشهور اللي قبله مش بتتقفل في السيستم (اتحاسبت برا).</small></p>
   ${pend.length ? `<p class="warn">شهور خلصت ولسه متقفلتش: ${pend.map(monthName).join("، ")} <button class="btn sm" id="cnow">قفلها دلوقتي</button></p>` : ""}</div>
   <div class="card"><h2>${monthName(cur)} — تقدير لحد النهارده</h2>${closeTable(liveReport(live))}</div>
   ${done.map(r => `<div class="card"><div class="row"><h2 style="margin:0">${monthName(r.m)} ✓</h2><span class="mut">اتقفل ${new Date(r.at).toLocaleString("ar-EG")}${r.auto ? " (تلقائي)" : ""}</span><span class="sp"></span><button class="btn g sm" data-pr="${r.m}">طباعة التقرير</button></div><br>${closeTable(r)}</div>`).join("")}`;
+  if ($("#cfs")) $("#cfs").onclick = () => { const v = $("#cfm").value; if (!v) return; if (!confirm(`التقفيل التلقائي هيبدأ من ${monthName(v)}؟`)) return; saveSettings({ closeFrom: v }).then(() => { toast("اتحفظ"); viewCloses(); }).catch(e => toast(e.message)); };
   if ($("#cnow")) $("#cnow").onclick = async e => { e.target.disabled = true; for (const x of pend) await doMonthClose(x, false); };
   $$("[data-pr]").forEach(b => b.onclick = () => { const r = S.meta["close_" + b.dataset.pr]; doPrint(receiptShell("تقرير تقفيل " + monthName(r.m), r.m, lastDay(r.m), closeTable(r))); });
 }
