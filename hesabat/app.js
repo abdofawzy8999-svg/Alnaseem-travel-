@@ -368,7 +368,9 @@ function accountModal(a = {}, done) {
 }
 
 /* ---------- views: home ---------- */
-function monthOf(d) { return (d || "").slice(0, 7); }
+// first accounting period: everything from the system start until 31 Dec 2026 counts as December 2026
+const FIRST_PERIOD = "2026-12";
+function monthOf(d) { const m = (d || "").slice(0, 7); return m && m < FIRST_PERIOD ? FIRST_PERIOD : m; }
 /* ---------- shared figures ---------- */
 const DAY = 864e5;
 const daysSince = d => d ? Math.floor((Date.parse(today()) - Date.parse(d)) / DAY) : null;
@@ -410,7 +412,7 @@ function monthFigures(m, E = entries()) {
   return f;
 }
 const prevMonth = m => { const [y, mo] = m.split("-").map(Number); const d = new Date(y, mo - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
-const monthName = m => new Date(m + "-01").toLocaleDateString("ar-EG", { month: "long", year: "numeric" });
+const monthName = m => new Date(m + "-01").toLocaleDateString("ar-EG", { month: "long", year: "numeric" }) + (m === FIRST_PERIOD ? " (من أول السيستم)" : "");
 function pct(a, b) { if (!b) return a ? `<small class="pos">جديد</small>` : ""; const p = Math.round((a - b) / Math.abs(b) * 100); return `<small class="${p >= 0 ? "pos" : "neg"}">${p >= 0 ? "▲" : "▼"} ${Math.abs(p)}%</small>`; }
 function alerts(B, L) {
   const A = [];
@@ -2148,7 +2150,7 @@ function logModal(l) {
    النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
    ==================================================================================== */
 let SUMM = null;
-const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=5");
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=6");
 function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
 function downloadText(name, text, type = "application/json") {
   const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");

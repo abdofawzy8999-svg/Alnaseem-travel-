@@ -51,8 +51,9 @@ export function daySummary(day, { accounts = [], ops = [], transfers = [], closi
   const closed = real.filter(o => o.status === "closed" && (o.closedDate || o.date) === day);
   const shopOps = ops.filter(o => o.type === "shop" && o.date === day);
   const sum = (L, f) => r2(L.reduce((s, o) => s + n(o.calc?.[f]), 0));
-  const month = day.slice(0, 7);
-  const monthClosed = ops.filter(o => { const d = o.closedDate || o.date || ""; return o.status === "closed" && d.slice(0, 7) === month && d <= day; });
+  const per = m => m && m < "2026-12" ? "2026-12" : m; // first period = system start .. 31 Dec 2026
+  const month = per(day.slice(0, 7));
+  const monthClosed = ops.filter(o => { const d = o.closedDate || o.date || ""; return o.status === "closed" && per(d.slice(0, 7)) === month && d <= day; });
   // money movements of the day
   const coll = { EGP: 0, SAR: 0 }, paid = { EGP: 0, SAR: 0 };
   let exp = 0;
