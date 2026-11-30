@@ -1519,7 +1519,7 @@ function viewStaff() {
   const rows = payroll(stM), E = entries(), mf = monthFigures(stM, E), SB = balances();
   const owner = rows.find(r => r.st.scheme === "owner");
   const salaries = r2(rows.reduce((s, r) => s + r.salary, 0)), comms = r2(rows.reduce((s, r) => s + r.comm, 0)), adjs = r2(rows.reduce((s, r) => s + r.adjT, 0));
-  const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM && !o.staffId).reduce((s, o) => s + (o.calc?.net || 0), 0));
+  const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM).reduce((s, o) => s + (o.calc?.net || 0) - (o.shares || []).reduce((a, x) => a + (x.amount || 0), 0), 0));
   const mc = monthClose(stM), companyNet = mc.iv.company;
   $("#view").innerHTML = `<div class="row"><h1>الموظفين والأرباح</h1><span class="sp"></span><input type="month" id="sm" value="${stM}" style="width:auto"><button class="btn o" id="ns">+ موظف</button></div>
   <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>مكافأة / خصم</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th>حساب العمولة</th><th>العهدة معاه</th><th></th></tr>
@@ -1533,7 +1533,7 @@ function viewStaff() {
   <div class="grid g2">
    <div class="card"><h2>صافي الشركة — ${monthName(stM)}</h2><table>
     <tr><td>صافي ربح العمليات المقفولة</td><td>${N(mf.net, "pos")}</td></tr>
-    ${unassigned ? `<tr><td class="mut">منها عمليات من غير موظف</td><td class="mut">${N(unassigned)}</td></tr>` : ""}
+    ${unassigned ? `<tr><td class="mut">منها للشركة مباشرة (مش في تارجت حد)</td><td class="mut">${N(unassigned)}</td></tr>` : ""}
     <tr><td>− الرواتب الثابتة (شامل المدير)</td><td>${N(salaries, "neg")}</td></tr>
     <tr><td>− عمولات الموظفين</td><td>${N(comms, "neg")}</td></tr>
     ${adjs ? `<tr><td>${adjs > 0 ? "− مكافآت" : "+ خصومات"} الموظفين</td><td>${N(-adjs, adjs > 0 ? "neg" : "pos")}</td></tr>` : ""}
@@ -2146,7 +2146,7 @@ function logModal(l) {
    النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
    ==================================================================================== */
 let SUMM = null;
-const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=2");
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=3");
 function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
 function downloadText(name, text, type = "application/json") {
   const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
@@ -2233,7 +2233,7 @@ async function viewDaily() {
    <div class="stat"><span>مصروفات</span><b class="neg">${N(s.exp)} ج</b></div>
    <div class="stat"><span>زيادة / عجز</span><b class="${s.shop.net < 0 ? "neg" : "pos"}">${N(s.shop.net)} ج</b></div>
    <div class="stat"><span>تقفيل الخزنة</span><b>${s.closing ? (s.closing.diffE || s.closing.diffS ? `<span class="${s.closing.diffE < 0 ? "neg" : "pos"}">فرق ${fmt(s.closing.diffE)} ج</span>` : "مظبوط ✅") : `<span class="neg">متعملش</span>`}</b></div>
-   <div class="stat"><span>ربح الشهر لحد اليوم ده</span><b class="pos">${N(s.month.net)} ج</b><small class="mut">${s.month.n} عملية · مفتوحة دلوقتي ${s.open}</small></div>
+   <div class="stat"><span>ربح الشهر لحد اليوم ده</span><b class="pos">${N(s.month.net)} ج</b><small class="mut">${s.month.n} عملية${s.month.shop ? ` + زيادة/عجز ${fmt(s.month.shop)}` : ""} · مفتوحة دلوقتي ${s.open}</small></div>
   </div><br>
   <div class="grid g2">
    <div class="card"><h2>المركز المالي آخر اليوم</h2><table><tr><td>فلوس الشركة (خزن + بنوك + عهد)</td><td>${two(s.pos.cash)}</td></tr><tr><td>لينا عند الناس</td><td class="pos">${two(s.pos.in)}</td></tr><tr><td>علينا للناس</td><td class="neg">${two(s.pos.out)}</td></tr></table></div>

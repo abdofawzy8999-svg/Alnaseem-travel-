@@ -52,7 +52,7 @@ export function daySummary(day, { accounts = [], ops = [], transfers = [], closi
   const shopOps = ops.filter(o => o.type === "shop" && o.date === day);
   const sum = (L, f) => r2(L.reduce((s, o) => s + n(o.calc?.[f]), 0));
   const month = day.slice(0, 7);
-  const monthClosed = real.filter(o => o.status === "closed" && (o.closedDate || o.date || "").slice(0, 7) === month);
+  const monthClosed = ops.filter(o => o.status === "closed" && (o.closedDate || o.date || "").slice(0, 7) === month);
   // money movements of the day
   const coll = { EGP: 0, SAR: 0 }, paid = { EGP: 0, SAR: 0 };
   let exp = 0;
@@ -71,7 +71,7 @@ export function daySummary(day, { accounts = [], ops = [], transfers = [], closi
     created: { n: created.length, sale: sum(created, "saleE"), net: sum(created, "net") },
     closed: { n: closed.length, sale: sum(closed, "saleE"), net: sum(closed, "net") },
     shop: { n: shopOps.length, net: sum(shopOps, "net") },
-    month: { n: monthClosed.length, net: sum(monthClosed, "net") },
+    month: { n: monthClosed.filter(o => o.type !== "shop").length, net: sum(monthClosed, "net"), shop: sum(monthClosed.filter(o => o.type === "shop"), "net") },
     coll: { EGP: r2(coll.EGP), SAR: r2(coll.SAR) }, paid: { EGP: r2(paid.EGP), SAR: r2(paid.SAR) }, exp: r2(exp),
     open: ops.filter(o => o.status !== "closed").length,
     pos, cashE: toE(pos.cash.EGP, pos.cash.SAR), inE: toE(pos.in.EGP, pos.in.SAR), outE: toE(pos.out.EGP, pos.out.SAR),
@@ -89,7 +89,7 @@ export function summaryLines(s) {
   if (s.shop.n) L.push(`${s.shop.net >= 0 ? "زيادة" : "عجز"} في الحسابات ${fmtN(Math.abs(s.shop.net))} ج`);
   L.push(`الخزن ${two(s.pos.cash)} · لينا ${fmtN(s.inE)} · علينا ${fmtN(s.outE)} ج`);
   L.push(s.closing ? (s.closing.diffE || s.closing.diffS ? `تقفيل الخزنة: فرق ${fmtN(s.closing.diffE)} ج${s.closing.diffS ? " و " + fmtN(s.closing.diffS) + " ر" : ""}` : "تقفيل الخزنة: مظبوط ✅") : "⚠️ متعملش تقفيل الخزنة النهارده");
-  L.push(`ربح الشهر لحد دلوقتي ${fmtN(s.month.net)} ج · مفتوحة ${s.open}`);
+  L.push(`ربح الشهر لحد دلوقتي ${fmtN(s.month.net)} ج${s.month.shop ? ` (منه زيادة/عجز ${fmtN(s.month.shop)})` : ""} · مفتوحة ${s.open}`);
   if (s.deletes) L.push(`🗑️ اتحذف ${s.deletes} حاجة النهارده — راجع سجل التعديلات`);
   return L;
 }
