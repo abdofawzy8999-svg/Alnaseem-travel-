@@ -2327,7 +2327,7 @@ function waStatement(a) {
    Saved as a closed operation of type "shop" → profit (or loss) in the shop manager's target.
    ==================================================================================== */
 const shopMgr = () => { const v = SET().shopStaff; return v === "__co" ? "" : v || (S.staff || []).find(x => /[اأ]شرف/.test(x.name))?.id || ""; };
-const shopSplitLine = (l = {}) => `<div class="row hsp" style="gap:6px;margin-top:6px"><select name="ssid" style="flex:2;min-width:120px">${staffOpts(l.sid)}</select><select name="smode" style="flex:1;min-width:110px"><option value="profit">% من المبلغ</option><option value="fixed" ${l.mode === "fixed" ? "selected" : ""}>مبلغ ثابت</option></select><input name="sval" inputmode="decimal" placeholder="القيمة" style="flex:1;min-width:80px" value="${l.value ? Math.abs(l.value) : ""}"><button type="button" class="btn red sm" data-rmsp>✕</button></div>`;
+const shopSplitLine = (l = {}) => `<div class="row hsp" style="gap:6px;margin-top:6px;align-items:flex-start"><select name="ssid" style="flex:2;min-width:130px">${staffOpts(l.acc ? "__acc" : l.sid, "— اختار —").replace("</option>", "</option><option value=\"__acc\" " + (l.acc ? "selected" : "") + ">👤 حساب شخص / شركة…</option>")}</select><div class="hspacc" style="flex:2;min-width:150px;${l.acc ? "" : "display:none"}">${pickerHTML("hspacc", l.acc || "", "customer,company,supplier,partner", "اسم الحساب…")}</div><select name="smode" style="flex:1;min-width:110px"><option value="profit">% من المبلغ</option><option value="fixed" ${l.mode === "fixed" ? "selected" : ""}>مبلغ ثابت</option></select><input name="sval" inputmode="decimal" placeholder="القيمة" style="flex:1;min-width:80px" value="${l.value ? Math.abs(l.value) : ""}"><button type="button" class="btn red sm" data-rmsp>✕</button></div>`;
 function shopModal(pre = {}) {
   const st = SET();
   modal(`<h2>⚖️ زيادة / عجز</h2><p class="mut" style="font-size:13px">أي فرق بيطلع في المطابقة (عمولات تحويلات، فودافون كاش، فروق…). الزيادة بتنزل ربح في تارجت الموظف اللي تختاره وبتزوّد كوميشنه، والعجز بيتخصم من تارجته وكوميشنه. والخزنة بتتظبط بالفرق.</p>
@@ -2339,18 +2339,24 @@ function shopModal(pre = {}) {
    <div><label>الخزنة / الحساب اللي فيه الفرق</label>${pickerHTML("hacc", pre.acc || st.shopAcc || "", "cash,bank,custody", "اكتب اسم الخزنة…")}</div>
    <div><label>تنزل في تارجت</label><select id="hs">${staffOpts(pre.staffId ?? shopMgr(), "🏢 الشركة (مش لموظف)")}</select></div>
   </div>
-  <label>نصيب لموظف تاني <small class="mut">(نسبة من المبلغ أو مبلغ ثابت — بيتخصم من نصيب اللي فوق)</small></label><div id="hsps"></div>
+  <label>نصيب لحد تاني <small class="mut">(موظف ← بيروح في تارجته وكوميشنه · شخص أو شركة ← بينزل في حسابه "له" على طول، وفي العجز "عليه")</small></label><div id="hsps"></div>
   <button type="button" class="btn g sm" id="hspa" style="margin-top:6px">+ إضافة نصيب</button><div id="hspi" class="mut" style="font-size:13px;margin-top:6px"></div><label>بيان</label><input id="hn" value="${esc(pre.note || "")}" placeholder="مثلاً: عمولات فودافون كاش وفروق تحويلات">
   <label class="chk"><input type="checkbox" id="hdef" checked> احفظ الخزنة واختيار التارجت كافتراضي</label><br>
   <div class="row"><button class="btn" id="hv">حفظ</button><button class="btn g" id="hx">إلغاء</button></div>`, (m, close) => {
     if (pre.amount < 0) $("#hg", m).value = "-1"; if (pre.cur) $("#hc", m).value = pre.cur;
     $("#hx", m).onclick = close;
-    const readSplits = sg => $$("#hsps .hsp", m).map(r => ({ sid: r.querySelector("[name=ssid]").value, mode: r.querySelector("[name=smode]").value, value: num(r.querySelector("[name=sval]").value) })).filter(x => x.sid && x.value).map(x => ({ ...x, value: x.mode === "fixed" ? r2(sg * Math.abs(x.value)) : Math.abs(x.value) }));
+    const rows = sg => $$("#hsps .hsp", m).map(r => ({ sid: r.querySelector("[name=ssid]").value, acc: pid(r.querySelector("[name=hspacc]")), mode: r.querySelector("[name=smode]").value, value: num(r.querySelector("[name=sval]").value) })).filter(x => x.sid && x.value).map(x => ({ ...x, value: x.mode === "fixed" ? r2(sg * Math.abs(x.value)) : Math.abs(x.value) }));
+    const readSplits = sg => rows(sg).filter(x => x.sid !== "__acc").map(({ sid, mode, value }) => ({ sid, mode, value }));
+    const readComms = (sg, cur) => rows(sg).filter(x => x.sid === "__acc" && x.acc).map(x => ({ acc: x.acc, mode: x.mode, value: x.value, cur }));
+    $("#hsps", m).addEventListener("change", e => { if (e.target.name === "ssid") { const r = e.target.closest(".hsp"); r.querySelector(".hspacc").style.display = e.target.value === "__acc" ? "" : "none"; } });
     const info = () => {
       const amt = num($("#ha", m).value), sg = +$("#hg", m).value, cur = $("#hc", m).value, net = r2(sg * amt * (cur === "SAR" ? sarRate() || 0 : 1));
-      const sh = staffShares({ staffId: $("#hs", m).value, splits: readSplits(sg) }, net);
+      const cm = calcOp({ sales: [{ cur, amount: sg * amt }], costs: [], comms: readComms(sg, cur), saleRate: cur === "SAR" ? sarRate() : "" }).comms;
+      const net2 = r2(net - cm.reduce((s, x) => s + x.amountEGP, 0));
+      const sh = staffShares({ staffId: $("#hs", m).value, splits: readSplits(sg) }, net2);
       const main = $("#hs", m).value, other = sh.filter(x => x.split).reduce((s, x) => s + x.amount, 0);
-      $("#hspi", m).innerHTML = amt ? `التوزيع: ${sh.map(x => `${esc(staffBy(x.sid)?.name || "")} ${fmt(x.amount)}`).join(" · ")}${!main ? `${sh.length ? " · " : ""}الشركة ${fmt(net - other)}` : ""} ج` : "";
+      const parts = [...cm.map(x => `${esc(accName(x.acc))} ${fmt(x.amountEGP)} (${x.amountEGP >= 0 ? "له" : "عليه"})`), ...sh.map(x => `${esc(staffBy(x.sid)?.name || "")} ${fmt(x.amount)}`), ...(!main ? [`الشركة ${fmt(net2 - other)}`] : [])];
+      $("#hspi", m).innerHTML = amt ? `التوزيع بالجنيه: ${parts.join(" · ")}` : "";
     };
     $("#hspa", m).onclick = () => { $("#hsps", m).insertAdjacentHTML("beforeend", shopSplitLine()); info(); };
     $("#hsps", m).onclick = e => { if (e.target.closest("[data-rmsp]")) { e.target.closest(".hsp").remove(); info(); } };
@@ -2361,13 +2367,15 @@ function shopModal(pre = {}) {
       const amt = num($("#ha", m).value), sg = +$("#hg", m).value, accId = pid($("[name=hacc]", m)), cur = $("#hc", m).value, sid = $("#hs", m).value, date = $("#hd", m).value || today();
       const note = $("#hn", m).value.trim();
       if (!amt) return toast("اكتب المبلغ"); if (!accId) return toast("اختار الخزنة من القايمة"); const splits = readSplits(sg); if (splits.some(x => x.sid === sid)) return toast("نفس الموظف متكرر في النصيب");
+      if (rows(sg).some(x => x.sid === "__acc" && !x.acc)) return toast("اختار الحساب من القايمة في سطر النصيب");
+      const comms = readComms(sg, cur);
       if (cur === "SAR" && !sarRate()) return toast("اكتب سعر الريال في الرئيسية الأول");
       busy = true;
       try {
         const id = api.newId("ops");
-        const o = { type: "shop", date, customer: "", sales: [{ acc: accId, cur, amount: r2(sg * amt), note: (sg > 0 ? "زيادة" : "عجز") + (note ? " — " + note : "") }], costs: [], comms: [], pays: [], splits, staffId: sid, details: { desc: note }, note, saleRate: cur === "SAR" ? sarRate() : "", buyRate: "", files: [] };
+        const o = { type: "shop", date, customer: "", sales: [{ acc: accId, cur, amount: r2(sg * amt), note: (sg > 0 ? "زيادة" : "عجز") + (note ? " — " + note : "") }], costs: [], comms, pays: [], splits, staffId: sid, details: { desc: note }, note, saleRate: cur === "SAR" ? sarRate() : "", buyRate: "", files: [] };
         const c = calcOp(o);
-        o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: 0, net: c.net, sale: c.sale, cost: c.cost, comms: [] };
+        o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: c.commT, net: c.net, sale: c.sale, cost: c.cost, comms: c.comms };
         o.status = "closed"; o.closedDate = date; stampStaff(o);
         o.no = await api.nextNo("op"); o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email; o.commIds = [];
         const W = [{ col: "ops", id, data: o }];
@@ -2381,7 +2389,7 @@ function shopModal(pre = {}) {
 function shopCard() {
   const m = monthOf(today()), L = S.ops.filter(o => o.type === "shop" && monthOf(o.date) === m).sort(byNew), tot = r2(L.reduce((s, o) => s + (o.calc?.net || 0), 0));
   return `<div class="card"><div class="row"><h2 style="margin:0">⚖️ زيادة / عجز — ${monthName(m)}</h2><span class="sp"></span><b class="${tot < 0 ? "neg" : "pos"}">${N(tot)} ج</b><button class="btn o sm" id="shN">+ تسجيل</button></div>
-  ${L.length ? `<br><div class="tw"><table><tr><th>رقم</th><th>اليوم</th><th>الخزنة</th><th>المبلغ</th><th>لمين</th><th>بيان</th></tr>${L.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.sales?.[0]?.acc))}</td><td>${N(o.sales?.[0]?.amount, (o.calc?.net || 0) < 0 ? "neg" : "pos")} ${o.sales?.[0]?.cur === "SAR" ? "ر" : "ج"}</td><td>${esc([o.staffId ? staffBy(o.staffId)?.name || o.staffName : "الشركة", ...(o.splits || []).map(x => `${staffBy(x.sid)?.name || ""} ${x.mode === "fixed" ? fmt(Math.abs(x.value)) : x.value + "%"}`)].join(" + "))}</td><td>${esc(o.note || "")}</td></tr>`).join("")}</table></div>` : `<p class="mut">لسه مفيش تسجيلات الشهر ده</p>`}</div>`;
+  ${L.length ? `<br><div class="tw"><table><tr><th>رقم</th><th>اليوم</th><th>الخزنة</th><th>المبلغ</th><th>لمين</th><th>بيان</th></tr>${L.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.sales?.[0]?.acc))}</td><td>${N(o.sales?.[0]?.amount, (o.calc?.net || 0) < 0 ? "neg" : "pos")} ${o.sales?.[0]?.cur === "SAR" ? "ر" : "ج"}</td><td>${esc([o.staffId ? staffBy(o.staffId)?.name || o.staffName : "الشركة", ...(o.splits || []).map(x => `${staffBy(x.sid)?.name || ""} ${x.mode === "fixed" ? fmt(Math.abs(x.value)) : x.value + "%"}`), ...(o.comms || []).map(x => `${accName(x.acc)} ${x.mode === "fixed" ? fmt(Math.abs(x.value)) : x.value + "%"}`)].join(" + "))}</td><td>${esc(o.note || "")}</td></tr>`).join("")}</table></div>` : `<p class="mut">لسه مفيش تسجيلات الشهر ده</p>`}</div>`;
 }
 
 /* ====================================================================================
