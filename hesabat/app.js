@@ -2146,7 +2146,7 @@ function logModal(l) {
    النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
    ==================================================================================== */
 let SUMM = null;
-const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=3");
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=4");
 function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
 function downloadText(name, text, type = "application/json") {
   const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
@@ -2225,6 +2225,7 @@ async function viewDaily() {
   const s = M.daySummary(dayD, { accounts: S.accounts, ops: S.ops, transfers: S.transfers, closings: S.closings || [], settings: SET(), staff: S.staff || [], deletes, edits });
   const lines = M.summaryLines(s), two = o => `${N(o.EGP)} ج${o.SAR ? `<br><small>${N(o.SAR)} ر</small>` : ""}`;
   $("#view").innerHTML = `<div class="row"><h1>ملخص يوم</h1><input type="date" id="dd" value="${dayD}" style="width:auto"><span class="sp"></span><button class="btn" id="dw" style="background:#25d366">📤 ابعته واتساب</button><button class="btn g" id="dc">نسخ</button></div>
+  <div class="stat" style="border-color:var(--b);margin-bottom:12px"><span>💰 ربح اليوم كله</span><b class="${s.profit < 0 ? "neg" : "pos"}" style="font-size:30px">${N(s.profit)} ج</b><small class="mut">عمليات اتقفلت ${fmt(s.closed.net)} + زيادة/عجز ${fmt(s.shop.net)}${s.exp ? ` − مصروفات ${fmt(s.exp)}` : ""} · مش داخل فيه ربح العمليات اللي لسه مفتوحة</small></div>
   <div class="grid g4">
    <div class="stat"><span>عمليات جديدة</span><b>${s.created.n}</b><small class="mut">بيع ${fmt(s.created.sale)} ج · ربح متوقع ${fmt(s.created.net)} ج</small></div>
    <div class="stat"><span>عمليات اتقفلت</span><b class="pos">${N(s.closed.net)} ج</b><small class="mut">${s.closed.n} عملية · بيع ${fmt(s.closed.sale)} ج</small></div>

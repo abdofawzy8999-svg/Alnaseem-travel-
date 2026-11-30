@@ -76,7 +76,8 @@ export function daySummary(day, { accounts = [], ops = [], transfers = [], closi
     open: ops.filter(o => o.status !== "closed").length,
     pos, cashE: toE(pos.cash.EGP, pos.cash.SAR), inE: toE(pos.in.EGP, pos.in.SAR), outE: toE(pos.out.EGP, pos.out.SAR),
     closing: cl ? { diffE: n(cl.diffE), diffS: n(cl.diffS), by: cl.by || "" } : null,
-    byStaff, deletes, edits
+    byStaff, deletes, edits,
+    profit: r2(sum(closed, "net") + sum(shopOps, "net") - exp)
   };
 }
 
@@ -84,6 +85,7 @@ const two = o => `${fmtN(o.EGP)} ج${o.SAR ? ` + ${fmtN(o.SAR)} ر` : ""}`;
 // short lines for a phone notification / WhatsApp message
 export function summaryLines(s) {
   const L = [];
+  L.push(`💰 ربح اليوم ${fmtN(s.profit)} ج (عمليات مقفولة ${fmtN(s.closed.net)}${s.shop.n ? ` + زيادة/عجز ${fmtN(s.shop.net)}` : ""}${s.exp ? ` − مصروفات ${fmtN(s.exp)}` : ""})`);
   L.push(`عمليات جديدة ${s.created.n} (بيع ${fmtN(s.created.sale)} ج) · اتقفل ${s.closed.n} بربح ${fmtN(s.closed.net)} ج`);
   L.push(`اتحصّل ${two(s.coll)} · اتدفع ${two(s.paid)} · مصروفات ${fmtN(s.exp)} ج`);
   if (s.shop.n) L.push(`${s.shop.net >= 0 ? "زيادة" : "عجز"} في الحسابات ${fmtN(Math.abs(s.shop.net))} ج`);
