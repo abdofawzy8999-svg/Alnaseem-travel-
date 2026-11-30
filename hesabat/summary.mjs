@@ -52,7 +52,7 @@ export function daySummary(day, { accounts = [], ops = [], transfers = [], closi
   const shopOps = ops.filter(o => o.type === "shop" && o.date === day);
   const sum = (L, f) => r2(L.reduce((s, o) => s + n(o.calc?.[f]), 0));
   const month = day.slice(0, 7);
-  const monthClosed = ops.filter(o => o.status === "closed" && (o.closedDate || o.date || "").slice(0, 7) === month);
+  const monthClosed = ops.filter(o => { const d = o.closedDate || o.date || ""; return o.status === "closed" && d.slice(0, 7) === month && d <= day; });
   // money movements of the day
   const coll = { EGP: 0, SAR: 0 }, paid = { EGP: 0, SAR: 0 };
   let exp = 0;
@@ -91,7 +91,7 @@ export function summaryLines(s) {
   if (s.shop.n) L.push(`${s.shop.net >= 0 ? "زيادة" : "عجز"} في الحسابات ${fmtN(Math.abs(s.shop.net))} ج`);
   L.push(`الخزن ${two(s.pos.cash)} · لينا ${fmtN(s.inE)} · علينا ${fmtN(s.outE)} ج`);
   L.push(s.closing ? (s.closing.diffE || s.closing.diffS ? `تقفيل الخزنة: فرق ${fmtN(s.closing.diffE)} ج${s.closing.diffS ? " و " + fmtN(s.closing.diffS) + " ر" : ""}` : "تقفيل الخزنة: مظبوط ✅") : "⚠️ متعملش تقفيل الخزنة النهارده");
-  L.push(`ربح الشهر لحد دلوقتي ${fmtN(s.month.net)} ج${s.month.shop ? ` (منه زيادة/عجز ${fmtN(s.month.shop)})` : ""} · مفتوحة ${s.open}`);
+  L.push(`ربح الشهر لحد اليوم ده ${fmtN(s.month.net)} ج${s.month.shop ? ` (منه زيادة/عجز ${fmtN(s.month.shop)})` : ""} · مفتوحة ${s.open}`);
   if (s.deletes) L.push(`🗑️ اتحذف ${s.deletes} حاجة النهارده — راجع سجل التعديلات`);
   return L;
 }

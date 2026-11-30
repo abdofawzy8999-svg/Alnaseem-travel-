@@ -2146,7 +2146,7 @@ function logModal(l) {
    النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
    ==================================================================================== */
 let SUMM = null;
-const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=4");
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=5");
 function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
 function downloadText(name, text, type = "application/json") {
   const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
