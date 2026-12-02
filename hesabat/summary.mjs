@@ -8,21 +8,21 @@ export const fmtN = x => r2(x || 0).toLocaleString("en-US", { maximumFractionDig
 // every ledger movement (same rules as the app): amt > 0 = عليه / فلوس داخلة, amt < 0 = له / فلوس خارجة
 export function ledger(ops, transfers) {
   const E = [];
-  const move = (p, date, kind) => {
+  const move = (p, date, kind, ref, src) => {
     if (!p.from || !p.to) return;
     const a = n(p.amount), toCur = p.toCur || p.cur, toA = p.toCur && p.toCur !== p.cur ? n(p.toAmount) : a;
-    E.push({ acc: p.from, cur: p.cur, amt: -a, date, kind, pair: p.to });
-    E.push({ acc: p.to, cur: toCur, amt: toA, date, kind, pair: p.from });
+    E.push({ acc: p.from, cur: p.cur, amt: -a, date, kind, pair: p.to, ref, ...src, note: p.note || "" });
+    E.push({ acc: p.to, cur: toCur, amt: toA, date, kind, pair: p.from, ref, ...src, note: p.note || "" });
   };
   for (const op of ops) {
     (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: n(l.amount), date: op.date, kind: "sale", type: op.type }));
     (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -n(l.amount), date: op.date, kind: "cost" }));
-    (op.pays || []).forEach(p => move(p, op.date, "pay"));
+    (op.pays || []).forEach(p => move(p, op.date, "pay", op.no, { opId: op.id }));
     if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -n(c.amountEGP), date: op.closedDate || op.date, kind: "comm" }));
   }
   for (const t of transfers) {
-    if (t.kind === "manual") { if (t.acc) E.push({ acc: t.acc, cur: t.cur, amt: t.side === "debit" ? n(t.amount) : -n(t.amount), date: t.date, kind: "manual", mclose: t.mclose || "" }); }
-    else move(t, t.date, "pay");
+    if (t.kind === "manual") { if (t.acc) E.push({ acc: t.acc, cur: t.cur, amt: t.side === "debit" ? n(t.amount) : -n(t.amount), date: t.date, kind: "manual", mclose: t.mclose || "", ref: t.no, trId: t.id, note: t.note || "" }); }
+    else move(t, t.date, "pay", t.no, { trId: t.id });
   }
   return E;
 }
@@ -56,11 +56,11 @@ export function daySummary(day, { accounts = [], ops = [], transfers = [], closi
   const monthClosed = ops.filter(o => { const d = o.closedDate || o.date || ""; return o.status === "closed" && per(d.slice(0, 7)) === month && d <= day; });
   // money movements of the day
   const coll = { EGP: 0, SAR: 0 }, paid = { EGP: 0, SAR: 0 };
-  let exp = 0;
+  let exp = 0; const D = { coll: [], paid: [], exp: [] };
   E.forEach(e => {
     if (e.date !== day) return;
-    if (e.kind === "pay" && MONEY.has(kind[e.acc]) && !MONEY.has(kind[e.pair])) { if (e.amt > 0) coll[e.cur] += e.amt; else if (kind[e.pair] !== "expense") paid[e.cur] -= e.amt; }
-    if (kind[e.acc] === "expense" && e.kind !== "cost" && !e.mclose && e.amt > 0) exp += e.cur === "SAR" ? e.amt * rate : e.amt;
+    if (e.kind === "pay" && MONEY.has(kind[e.acc]) && !MONEY.has(kind[e.pair])) { if (e.amt > 0) { coll[e.cur] += e.amt; D.coll.push(e); } else if (kind[e.pair] !== "expense") { paid[e.cur] -= e.amt; D.paid.push(e); } }
+    if (kind[e.acc] === "expense" && e.kind !== "cost" && !e.mclose && e.amt > 0) { exp += e.cur === "SAR" ? e.amt * rate : e.amt; D.exp.push(e); }
   });
   // staff profit closed today
   const sName = id => staff.find(s => s.id === id)?.name || "";
@@ -78,7 +78,8 @@ export function daySummary(day, { accounts = [], ops = [], transfers = [], closi
     pos, cashE: toE(pos.cash.EGP, pos.cash.SAR), inE: toE(pos.in.EGP, pos.in.SAR), outE: toE(pos.out.EGP, pos.out.SAR),
     closing: cl ? { diffE: n(cl.diffE), diffS: n(cl.diffS), by: cl.by || "" } : null,
     byStaff, deletes, edits,
-    profit: r2(sum(closed, "net") + sum(shopOps, "net") - exp)
+    profit: r2(sum(closed, "net") + sum(shopOps, "net") - exp),
+    det: { created: created.map(o => o.id), closed: closed.map(o => o.id), shop: shopOps.map(o => o.id), month: monthClosed.map(o => o.id), ...D }
   };
 }
 

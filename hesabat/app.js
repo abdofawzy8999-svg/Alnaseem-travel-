@@ -2150,7 +2150,7 @@ function logModal(l) {
    النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
    ==================================================================================== */
 let SUMM = null;
-const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=6");
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=7");
 function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
 function downloadText(name, text, type = "application/json") {
   const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
@@ -2229,16 +2229,16 @@ async function viewDaily() {
   const s = M.daySummary(dayD, { accounts: S.accounts, ops: S.ops, transfers: S.transfers, closings: S.closings || [], settings: SET(), staff: S.staff || [], deletes, edits });
   const lines = M.summaryLines(s), two = o => `${N(o.EGP)} ج${o.SAR ? `<br><small>${N(o.SAR)} ر</small>` : ""}`;
   $("#view").innerHTML = `<div class="row"><h1>ملخص يوم</h1><input type="date" id="dd" value="${dayD}" style="width:auto"><span class="sp"></span><button class="btn" id="dw" style="background:#25d366">📤 ابعته واتساب</button><button class="btn g" id="dc">نسخ</button></div>
-  <div class="stat" style="border-color:var(--b);margin-bottom:12px"><span>💰 ربح اليوم كله</span><b class="${s.profit < 0 ? "neg" : "pos"}" style="font-size:30px">${N(s.profit)} ج</b><small class="mut">عمليات اتقفلت ${fmt(s.closed.net)} + زيادة/عجز ${fmt(s.shop.net)}${s.exp ? ` − مصروفات ${fmt(s.exp)}` : ""} · مش داخل فيه ربح العمليات اللي لسه مفتوحة</small></div>
+  <div class="stat dd" data-d="profit" style="border-color:var(--b);margin-bottom:12px"><span>💰 ربح اليوم كله</span><b class="${s.profit < 0 ? "neg" : "pos"}" style="font-size:30px">${N(s.profit)} ج</b><small class="mut">عمليات اتقفلت ${fmt(s.closed.net)} + زيادة/عجز ${fmt(s.shop.net)}${s.exp ? ` − مصروفات ${fmt(s.exp)}` : ""} · مش داخل فيه ربح العمليات اللي لسه مفتوحة</small></div>
   <div class="grid g4">
-   <div class="stat"><span>عمليات جديدة</span><b>${s.created.n}</b><small class="mut">بيع ${fmt(s.created.sale)} ج · ربح متوقع ${fmt(s.created.net)} ج</small></div>
-   <div class="stat"><span>عمليات اتقفلت</span><b class="pos">${N(s.closed.net)} ج</b><small class="mut">${s.closed.n} عملية · بيع ${fmt(s.closed.sale)} ج</small></div>
-   <div class="stat"><span>فلوس اتحصّلت</span><b class="pos">${two(s.coll)}</b></div>
-   <div class="stat"><span>فلوس اتدفعت (موردين وغيره)</span><b class="neg">${two(s.paid)}</b></div>
-   <div class="stat"><span>مصروفات</span><b class="neg">${N(s.exp)} ج</b></div>
-   <div class="stat"><span>زيادة / عجز</span><b class="${s.shop.net < 0 ? "neg" : "pos"}">${N(s.shop.net)} ج</b></div>
-   <div class="stat"><span>تقفيل الخزنة</span><b>${s.closing ? (s.closing.diffE || s.closing.diffS ? `<span class="${s.closing.diffE < 0 ? "neg" : "pos"}">فرق ${fmt(s.closing.diffE)} ج</span>` : "مظبوط ✅") : `<span class="neg">متعملش</span>`}</b></div>
-   <div class="stat"><span>ربح الشهر لحد اليوم ده</span><b class="pos">${N(s.month.net)} ج</b><small class="mut">${s.month.n} عملية${s.month.shop ? ` + زيادة/عجز ${fmt(s.month.shop)}` : ""} · مفتوحة دلوقتي ${s.open}</small></div>
+   <div class="stat dd" data-d="created"><span>عمليات جديدة</span><b>${s.created.n}</b><small class="mut">بيع ${fmt(s.created.sale)} ج · ربح متوقع ${fmt(s.created.net)} ج</small></div>
+   <div class="stat dd" data-d="closed"><span>عمليات اتقفلت</span><b class="pos">${N(s.closed.net)} ج</b><small class="mut">${s.closed.n} عملية · بيع ${fmt(s.closed.sale)} ج</small></div>
+   <div class="stat dd" data-d="coll"><span>فلوس اتحصّلت</span><b class="pos">${two(s.coll)}</b></div>
+   <div class="stat dd" data-d="paid"><span>فلوس اتدفعت (موردين وغيره)</span><b class="neg">${two(s.paid)}</b></div>
+   <div class="stat dd" data-d="exp"><span>مصروفات</span><b class="neg">${N(s.exp)} ج</b></div>
+   <div class="stat dd" data-d="shop"><span>زيادة / عجز</span><b class="${s.shop.net < 0 ? "neg" : "pos"}">${N(s.shop.net)} ج</b></div>
+   <div class="stat dd" data-d="closing"><span>تقفيل الخزنة</span><b>${s.closing ? (s.closing.diffE || s.closing.diffS ? `<span class="${s.closing.diffE < 0 ? "neg" : "pos"}">فرق ${fmt(s.closing.diffE)} ج</span>` : "مظبوط ✅") : `<span class="neg">متعملش</span>`}</b></div>
+   <div class="stat dd" data-d="month"><span>ربح الشهر لحد اليوم ده</span><b class="pos">${N(s.month.net)} ج</b><small class="mut">${s.month.n} عملية${s.month.shop ? ` + زيادة/عجز ${fmt(s.month.shop)}` : ""} · مفتوحة دلوقتي ${s.open}</small></div>
   </div><br>
   <div class="grid g2">
    <div class="card"><h2>المركز المالي آخر اليوم</h2><table><tr><td>فلوس الشركة (خزن + بنوك + عهد)</td><td>${two(s.pos.cash)}</td></tr><tr><td>لينا عند الناس</td><td class="pos">${two(s.pos.in)}</td></tr><tr><td>علينا للناس</td><td class="neg">${two(s.pos.out)}</td></tr></table></div>
@@ -2247,6 +2247,7 @@ async function viewDaily() {
   <div class="card"><h2>الرسالة</h2><pre style="white-space:pre-wrap;font-family:inherit;margin:0">${esc(lines.join("\n"))}</pre>
   <p class="mut" style="font-size:12px">الملخص ده بيوصلك إشعار على الموبايل كل يوم الساعة 10:40 بالليل، على الأجهزة اللي مفعّل عليها الإشعارات في تطبيق الرحلات بإيميلك.</p></div>`;
   const text = `ملخص يوم ${dayD} — النسيم ترافل\n\n` + lines.join("\n");
+  $$("#view .dd").forEach(c => { c.style.cursor = "pointer"; c.title = "اضغط للتفاصيل"; c.insertAdjacentHTML("beforeend", `<small style="color:var(--b);margin-top:4px">اضغط للتفاصيل ←</small>`); c.onclick = () => c.dataset.d === "closing" ? (location.hash = "#/close") : dayDetail(c.dataset.d, s); });
   $("#dd").onchange = e => { dayD = e.target.value || today(); viewDaily(); };
   $("#dw").onclick = () => openWA("https://wa.me/?text=" + encodeURIComponent(text));
   $("#dc").onclick = () => navigator.clipboard.writeText(text).then(() => toast("اتنسخ")).catch(() => toast("مقدرتش أنسخ"));
@@ -2423,5 +2424,37 @@ function adjModal(st, m) {
       draw();
     };
     draw();
+  });
+}
+
+/* ---------- ملخص اليوم: تفاصيل كل مربع ---------- */
+function dayDetail(k, s) {
+  const opById = id => S.ops.find(o => o.id === id);
+  const opsT = (ids, title, note = "") => {
+    const L = ids.map(opById).filter(Boolean).sort(byNew), tot = r2(L.reduce((a, o) => a + (o.calc?.net || 0), 0));
+    return `<h3>${title} <small class="mut">(${L.length})</small></h3>${note ? `<p class="mut" style="font-size:13px">${note}</p>` : ""}${L.length ? `<div class="tw"><table><tr><th>رقم</th><th>التاريخ</th><th>النوع</th><th>العميل / الحساب</th><th>البيان</th><th>الموظف</th><th>البيع</th><th>الربح</th><th>الحالة</th></tr>${L.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.closedDate && o.closedDate !== o.date ? o.date + " ← " + o.closedDate : o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(o.type === "shop" ? accName(o.sales?.[0]?.acc) : accName(o.customer))}</td><td>${esc(o.type === "shop" ? o.note || "" : [o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${esc(o.type === "shop" && !o.staffId ? "الشركة" : staffBy(o.staffId)?.name || o.staffName || "")}</td><td>${o.type === "shop" ? "" : N(o.calc?.saleE)}</td><td>${N(o.calc?.net, (o.calc?.net || 0) < 0 ? "neg" : "pos")}</td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}<tr><th colspan="7">الإجمالي</th><th>${N(tot)}</th><th></th></tr></table></div>` : `<p class="mut">مفيش</p>`}`;
+  };
+  const movT = (L, title, inMoney) => {
+    const tE = r2(L.filter(e => e.cur === "EGP").reduce((a, e) => a + Math.abs(e.amt), 0)), tS = r2(L.filter(e => e.cur === "SAR").reduce((a, e) => a + Math.abs(e.amt), 0));
+    return `<h3>${title} <small class="mut">(${L.length})</small></h3>${L.length ? `<div class="tw"><table><tr><th>المرجع</th><th>${inMoney ? "من" : "من الخزنة"}</th><th>${inMoney ? "دخل في" : "راح لـ"}</th><th>المبلغ</th><th>ملاحظة</th></tr>${L.map(e => `<tr class="cl" ${e.opId ? `data-o="${e.opId}"` : `data-a="${inMoney ? e.pair : e.pair}"`}><td class="n">${esc(e.ref || "")}</td><td>${esc(accName(inMoney ? e.pair : e.acc))}</td><td>${esc(accName(inMoney ? e.acc : e.pair))}</td><td><b>${N(Math.abs(e.amt))}</b> ${e.cur === "SAR" ? "ر" : "ج"}</td><td>${esc(e.note || "")}</td></tr>`).join("")}<tr><th colspan="3">الإجمالي</th><th>${tE ? fmt(tE) + " ج" : ""}${tS ? " " + fmt(tS) + " ر" : ""}</th><th></th></tr></table></div>` : `<p class="mut">مفيش</p>`}`;
+  };
+  const expT = () => `<h3>المصروفات <small class="mut">(${s.det.exp.length})</small></h3>${s.det.exp.length ? `<div class="tw"><table><tr><th>المرجع</th><th>المصروف</th><th>اتدفع من</th><th>المبلغ</th><th>ملاحظة</th></tr>${s.det.exp.map(e => `<tr class="cl" data-a="${e.acc}"><td class="n">${esc(e.ref || "")}</td><td>${esc(accName(e.acc))}</td><td>${esc(e.pair ? accName(e.pair) : "—")}</td><td><b>${N(e.amt)}</b> ${e.cur === "SAR" ? "ر" : "ج"}</td><td>${esc(e.note || "")}</td></tr>`).join("")}</table></div>` : `<p class="mut">مفيش</p>`}`;
+  const shopNote = "زيادة = فلوس زيادة لقيناها في الحساب (عمولة / مكسب) فبتتحسب ربح. عجز (بالسالب) = فلوس ناقصة فبتتخصم من الربح. الرقم في المربع = الزيادات ناقص العجز.";
+  const B = {
+    profit: ["💰 ربح اليوم كله — " + fmt(s.profit) + " ج", opsT(s.det.closed, "عمليات اتقفلت") + opsT(s.det.shop, "زيادة / عجز", shopNote) + (s.det.exp.length ? expT() : "")],
+    created: ["العمليات الجديدة", opsT(s.det.created, "عمليات اتسجلت في اليوم ده", "الربح هنا متوقع، ومش بيتحسب في ربح اليوم غير لما العملية تتقفل.")],
+    closed: ["العمليات اللي اتقفلت", opsT(s.det.closed, "عمليات اتقفلت في اليوم ده")],
+    coll: ["الفلوس اللي اتحصّلت", movT(s.det.coll, "فلوس دخلت الخزن والبنوك والعهد من عملاء أو حسابات", true)],
+    paid: ["الفلوس اللي اتدفعت", movT(s.det.paid, "فلوس خرجت من الخزن والبنوك والعهد لموردين أو حسابات", false)],
+    exp: ["المصروفات", expT()],
+    shop: ["زيادة / عجز — " + fmt(s.shop.net) + " ج", opsT(s.det.shop, "قيود الزيادة والعجز", shopNote)],
+    month: ["ربح الشهر لحد اليوم ده — " + fmt(s.month.net) + " ج", opsT(s.det.month, "كل العمليات المقفولة وقيود الزيادة والعجز في الشهر")]
+  }[k];
+  if (!B) return;
+  modal(`<div class="row"><h2 style="margin:0">${B[0]}</h2><span class="sp"></span><button class="btn g" id="cx">قفل</button></div><p class="mut">${esc(dayD)}</p>${B[1]}`, (m, close) => {
+    m.querySelector(".card").style.maxWidth = "1100px"; m.querySelector(".card").style.width = "96vw";
+    $("#cx", m).onclick = close;
+    $$("tr[data-o]", m).forEach(r => r.onclick = () => { close(); location.hash = "#/op/" + r.dataset.o; });
+    $$("tr[data-a]", m).forEach(r => r.onclick = () => { if (!r.dataset.a || r.dataset.a === "undefined") return; close(); location.hash = "#/acc/" + r.dataset.a; });
   });
 }
