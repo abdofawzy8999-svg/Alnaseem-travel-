@@ -15,9 +15,9 @@ export function ledger(ops, transfers) {
     E.push({ acc: p.to, cur: toCur, amt: toA, date, kind, pair: p.from, ref, ...src, note: p.note || "" });
   };
   for (const op of ops) {
-    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: n(l.amount), date: op.date, kind: "sale", type: op.type }));
-    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -n(l.amount), date: op.date, kind: "cost" }));
-    (op.pays || []).forEach(p => move(p, op.date, "pay", op.no, { opId: op.id }));
+    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: n(l.amount), date: l.date || op.date, kind: "sale", type: op.type }));
+    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -n(l.amount), date: l.date || op.date, kind: "cost" }));
+    (op.pays || []).forEach(p => move(p, p.date || op.date, "pay", op.no, { opId: op.id }));
     if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -n(c.amountEGP), date: op.closedDate || op.date, kind: "comm" }));
   }
   for (const t of transfers) {

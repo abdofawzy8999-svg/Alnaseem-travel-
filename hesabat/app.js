@@ -16,7 +16,7 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).
 const clean = o => JSON.parse(JSON.stringify(o));
 const CUR = { EGP: "جنيه", SAR: "ريال" };
 const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات", investor: "مستثمر", equity: "حقوق ملكية / المالك" };
-const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز" };
+const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز", svisa: "تأشيرة سعودي" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
 const DETAILS = {
   ticket: [["pax", "اسم المسافر"], ["mobile", "موبايل المسافر"], ["pnr", "PNR"], ["route", "خط السير"], ["airline", "شركة الطيران"], ["travelDate", "تاريخ السفر", "date"]],
@@ -25,7 +25,8 @@ const DETAILS = {
   umrah: [["pax", "الاسم"], ["mobile", "الموبايل"], ["program", "البرنامج"], ["travelDate", "تاريخ السفر", "date"]],
   fx: [["fxAmount", "المبلغ المحوّل"], ["buyRate", "سعر الشراء"], ["sellRate", "سعر البيع"], ["desc", "بيان"]],
   other: [["pax", "الاسم"], ["mobile", "الموبايل"], ["desc", "الوصف"]],
-  shop: [["desc", "البيان"]]
+  shop: [["desc", "البيان"]],
+  svisa: [["pax", "الاسم"], ["mobile", "الموبايل"]]
 };
 let toastT;
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); }
@@ -147,9 +148,9 @@ function entries() {
   const E = [];
   for (const op of S.ops) {
     const ref = op.no, opId = op.id, date = op.date, who = op.details?.pax || "";
-    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: num(l.amount), date, ref, opId, kind: "sale", text: `${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() }));
-    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -num(l.amount), date, ref, opId, kind: "cost", text: `تكلفة ${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() }));
-    (op.pays || []).forEach(p => pushMove(E, p, date, ref, opId));
+    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: num(l.amount), date: l.date || date, ref, opId, kind: "sale", text: `${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() }));
+    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -num(l.amount), date: l.date || date, ref, opId, kind: "cost", text: `تكلفة ${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() }));
+    (op.pays || []).forEach(p => pushMove(E, p, p.date || date, ref, opId));
     if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -c.amountEGP, date: op.closedDate || date, ref, opId, kind: "comm", text: `عمولة ${TYPES[op.type] || ""} ${who}` }));
   }
   for (const t of S.transfers) {
@@ -216,7 +217,7 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["visas", "🛂 التأشيرات"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
   $("#mnu").onclick = e => { e.stopPropagation(); $("#hdr").classList.toggle("open"); };
@@ -243,7 +244,10 @@ function route() {
   else if (p === "home") viewHome();
   else if (p === "ops") viewOps();
   else if (p === "op" && id === "new") viewOpForm(null);
+  else if (p === "op" && sub !== "full" && S.ops.find(o => o.id === id)?.type === "svisa") viewVisa(id);
   else if (p === "op" && sub === "edit") viewOpForm(S.ops.find(o => o.id === id));
+  else if (p === "visas") viewVisas();
+  else if (p === "visa") viewVisa(id);
   else if (p === "op") viewOp(id);
   else if (p === "accounts") viewAccounts();
   else if (p === "acc") viewAcc(id);
@@ -570,7 +574,7 @@ function viewOpForm(op) {
   <div class="row"><h1>${isNew ? "عملية جديدة" : "تعديل عملية " + esc(op.no)}</h1><span class="sp"></span>${isNew ? `<button type="button" class="btn o" id="aiB">✨ اكتب العملية بالكلام</button>` : ""}<a class="btn g" href="${isNew ? "#/ops" : "#/op/" + op.id}">إلغاء</a></div>
   <form id="fm" class="layout" autocomplete="off"><div>
    <div class="card"><div class="grid g4">
-    <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).filter(([k]) => k !== "shop" || op.type === "shop").map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).filter(([k]) => !["shop", "svisa"].includes(k) || op.type === k).map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div><label>التاريخ</label><input type="date" name="date" value="${esc(op.date)}"></div>
     <div style="grid-column:span 2"><label>العميل (اسم أو موبايل) — مش موجود؟ اكتب الاسم وهيتعمل حساب</label>${pickerHTML("customer", op.customer, "customer,company,supplier", "ابحث باسم العميل أو رقمه…")}</div>
    </div><br><div class="grid g4" id="det"></div></div>
@@ -1338,7 +1342,7 @@ function viewMobile() {
     ...S.transfers.filter(t => t.by === S.email && t.date === today()).map(t => ({ t: "tr", d: t, k: t.createdAt || 0 }))].sort((a, b) => b.k - a.k);
   const cur = n => `<select name="${n}"><option value="EGP">جنيه</option><option value="SAR">ريال</option></select>`;
   $("#view").innerHTML = `<div id="dls">${datalists()}</div>
-  <div class="mtabs"><button data-t="ticket" class="${mTab === "ticket" ? "on" : ""}">✈️ تذكرة</button><button data-t="transfer" class="${mTab === "transfer" ? "on" : ""}">💸 تحويل</button><button data-t="ai" class="ai">✨ بالكلام</button><button data-t="fx">💱 تحويل عملة</button><button data-t="entry">📝 عليه / له</button><button data-t="open">📂 المفتوحة <small>(${S.ops.filter(o => o.status !== "closed").length})</small></button></div>
+  <div class="mtabs"><button data-t="ticket" class="${mTab === "ticket" ? "on" : ""}">✈️ تذكرة</button><button data-t="transfer" class="${mTab === "transfer" ? "on" : ""}">💸 تحويل</button><button data-t="ai" class="ai">✨ بالكلام</button><button data-t="fx">💱 تحويل عملة</button><button data-t="entry">📝 عليه / له</button><button data-t="visas">🛂 تأشيرة</button><button data-t="open">📂 المفتوحة <small>(${S.ops.filter(o => o.status !== "closed").length})</small></button></div>
   ${mTab === "ticket" ? `<form id="mf" class="mform" autocomplete="off">
    <label>العميل (اسم أو موبايل)</label>${pickerHTML("customer", "", "customer,company,supplier", "اكتب اسم العميل…")}
    <div class="m2"><div><label>موبايل</label><input name="mobile" inputmode="tel"></div><div><label>اسم المسافر</label><input name="pax"></div></div>
@@ -1370,7 +1374,7 @@ function viewMobile() {
     : x.d.kind === "manual" ? `<div class="mrow"><b>📝 ${esc(x.d.no)}</b> ${esc(accName(x.d.acc))} ${x.d.side === "debit" ? "عليه" : "له"}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`
     : `<div class="mrow"><b>💸 ${esc(x.d.no)}</b> ${esc(accName(x.d.from))} ← ${esc(accName(x.d.to))}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`).join("") : `<p class="mut">لسه مفيش</p>`}
    <p style="margin-top:10px"><a href="#/home">فتح النظام الكامل ←</a></p></div>`;
-  $(".mtabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.t === "ai") return aiModal(); if (b.dataset.t === "open") { location.hash = "#/open"; return; } if (b.dataset.t === "fx") return fxModal(); if (b.dataset.t === "entry") return entryModal(); mTab = b.dataset.t; viewMobile(); };
+  $(".mtabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.t === "ai") return aiModal(); if (b.dataset.t === "open") { location.hash = "#/open"; return; } if (b.dataset.t === "visas") { location.hash = "#/visas"; return; } if (b.dataset.t === "fx") return fxModal(); if (b.dataset.t === "entry") return entryModal(); mTab = b.dataset.t; viewMobile(); };
   const f = $("#mf"), q = n => f.querySelector(`[name=${n}]`);
   bindPickers(f);
   f.addEventListener("input", () => { S.dirty = true; });
@@ -2150,7 +2154,7 @@ function logModal(l) {
    النسخ الاحتياطية: a full copy every night (GitHub job) + one when the app opens, kept 30 days
    ==================================================================================== */
 let SUMM = null;
-const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=7");
+const sumMod = async () => SUMM = SUMM || await import("./summary.mjs?v=8");
 function backupData() { return { accounts: S.accounts, ops: S.ops, transfers: S.transfers, staff: S.staff || [], accMeta: Object.values(S.meta || {}), closings: S.closings || [] }; }
 function downloadText(name, text, type = "application/json") {
   const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
@@ -2457,4 +2461,141 @@ function dayDetail(k, s) {
     $$("tr[data-o]", m).forEach(r => r.onclick = () => { close(); location.hash = "#/op/" + r.dataset.o; });
     $$("tr[data-a]", m).forEach(r => r.onclick = () => { if (!r.dataset.a || r.dataset.a === "undefined") return; close(); location.hash = "#/acc/" + r.dataset.a; });
   });
+}
+
+/* ====================================================================================
+   تأشيرة سعودي سياحية — a special operation that stays open while its costs come in over days
+   costs: parts appt (حجز موعد) / enjaz (إنجاز) / barcode (باركود, optional) / other / refund (استرداد = negative)
+   seller = staffId (gets the profit in his target) · executor = split (% of profit or fixed)
+   ==================================================================================== */
+const VPARTS = { appt: "حجز موعد", enjaz: "إنجاز", barcode: "باركود", other: "تكلفة تانية", refund: "↩ استرداد" };
+const VSTAGES = { new: "جديدة", booked: "اتحجز الموعد", submitted: "اترفعت", approved: "اتقبلت ✓", rejected: "اترفضت ✗", cancelled: "اتلغت" };
+const visaDef = () => ({ base: num(SET().visaCost) || 7400, bar: num(SET().barcodeCost) || 6250 });
+function visaFig(o) {
+  const c = calcOp(o), d = visaDef(), has = p => (o.costs || []).some(l => l.part === p && num(l.amount));
+  // expected = real costs so far + the usual price of any main part not entered yet
+  const miss = (has("appt") || has("enjaz") ? 0 : d.base) + (o.barcode && !has("barcode") ? d.bar : 0);
+  const B = balances(), ps = payStatus(o, B);
+  return { c, exp: r2(c.net - miss), miss, paid: ps.paid, rem: ps.rem, ps, days: daysSince(o.date) ?? 0 };
+}
+async function saveVisa(o, msg) {
+  const c = calcOp(o);
+  o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: c.commT, net: c.net, sale: c.sale, cost: c.cost, comms: c.comms };
+  stampStaff(o); o.updatedAt = Date.now(); o.updatedBy = S.email;
+  const { id, ...data } = o;
+  await api.commit([{ col: "ops", id, data: clean(data) }]);
+  S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...clean(data) }]);
+  if (msg) toast(msg);
+}
+// open a visa with one field (the name); everything else can be added later
+function newVisaModal() {
+  modal(`<h2>🛂 تأشيرة سعودي سياحية جديدة</h2>
+  <label>اسم صاحب التأشيرة *</label><input id="vn" autocomplete="off">
+  <div class="grid g2"><div><label>الموبايل</label><input id="vm" inputmode="tel"></div><div><label>سعر البيع (اختياري)</label><input id="vs" inputmode="decimal"></div>
+  <div><label>حساب العميل (لو غير صاحب التأشيرة)</label>${pickerHTML("vcust", "", "customer,company,supplier", "سيبه فاضي = نفس الاسم")}</div>
+  <div><label>الموظف اللي باع</label><select id="vsel">${staffOpts(myStaff()?.id || "", "🏢 الشركة")}</select></div></div><br>
+  <div class="row"><button class="btn" id="vok">فتح التأشيرة</button><button class="btn g" id="vx">إلغاء</button></div>`, (m, close) => {
+    $("#vx", m).onclick = close; $("#vn", m).focus();
+    let busy = false;
+    $("#vok", m).onclick = async () => {
+      if (busy) return;
+      const name = $("#vn", m).value.trim(), phone = $("#vm", m).value.replace(/\s/g, ""), sale = num($("#vs", m).value);
+      if (!name) return toast("اكتب الاسم");
+      busy = true;
+      try {
+        const ci = $("[name=vcust]", m); if (!ci.value.trim()) { ci.value = name; ci.dataset.id = ""; }
+        await createPending(m, () => phone);
+        const cust = pid(ci), id = api.newId("ops");
+        const o = { id, type: "svisa", date: today(), customer: cust, details: { pax: name, mobile: phone }, sales: sale ? [{ acc: cust, cur: "EGP", amount: sale, note: "" }] : [], costs: [], comms: [], pays: [], splits: [], staffId: $("#vsel", m).value, barcode: false, vstage: "new", status: "open", closedDate: "", saleRate: sarRate() || "", buyRate: sarRate() || "", files: [], commIds: [], createdAt: Date.now(), createdBy: S.email };
+        o.no = await api.nextNo("op");
+        await saveVisa(o, "✅ اتفتحت التأشيرة " + o.no); close(); location.hash = "#/visa/" + id;
+      } catch (e) { toast(e.message); busy = false; }
+    };
+  });
+}
+let visF = "open";
+function viewVisas() {
+  const L = S.ops.filter(o => o.type === "svisa" && (visF === "all" || (visF === "open" ? o.status !== "closed" : o.status === "closed"))).sort(byNew);
+  const F = L.map(o => ({ o, f: visaFig(o) }));
+  const sum = k => r2(F.reduce((s, x) => s + k(x), 0));
+  $("#view").innerHTML = `<div class="row"><h1>🛂 التأشيرات السعودي</h1><span class="sp"></span><div class="tabs" id="vf" style="margin:0">${[["open", "المفتوحة"], ["closed", "المقفولة"], ["all", "الكل"]].map(([k, t]) => `<button data-k="${k}" class="${visF === k ? "on" : ""}">${t}</button>`).join("")}</div><button class="btn o" id="vnew">+ تأشيرة جديدة</button></div>
+  <div class="grid g4"><div class="stat"><span>العدد</span><b>${L.length}</b></div><div class="stat"><span>${visF === "closed" ? "الربح" : "الربح المتوقع"}</span><b class="pos">${N(sum(x => x.o.status === "closed" ? x.f.c.net : x.f.exp))} ج</b></div><div class="stat"><span>الباقي على العملاء</span><b class="neg">${N(sum(x => Math.max(0, x.f.rem.EGP)))} ج</b></div>
+   <div class="stat"><span>متوسط التكلفة للربح المتوقع</span><div class="row" style="gap:4px;flex-wrap:nowrap"><small>تأشيرة</small><input id="vdb" inputmode="decimal" style="width:80px" value="${visaDef().base}"><small>باركود</small><input id="vdr" inputmode="decimal" style="width:80px" value="${visaDef().bar}"><button class="btn g sm" id="vdS">حفظ</button></div></div></div><br>
+  ${L.length ? `<div class="tw"><table><tr><th>رقم</th><th>الاسم</th><th>المرحلة</th><th>باركود</th><th>من</th><th>البيع</th><th>التكلفة</th><th>الربح</th><th>باقي على العميل</th><th>البائع</th></tr>
+  ${F.map(({ o, f }) => `<tr class="cl" data-v="${o.id}"><td class="n">${esc(o.no)}</td><td><b>${esc(o.details?.pax || accName(o.customer))}</b><br><small class="mut n">${esc(o.details?.mobile || "")}</small></td><td>${VSTAGES[o.vstage] || ""}${o.status === "closed" ? ` <span class="tag closed">مقفولة</span>` : ""}</td><td>${o.barcode ? "✓" : "—"}</td>
+   <td>${o.status === "closed" ? "" : `<span class="tag ${f.days > 20 ? "late" : f.days > 7 ? "open" : "closed"}">${f.days} يوم</span>`}</td><td>${N(f.c.saleE)}</td><td>${N(f.c.costE)}</td><td>${o.status === "closed" ? N(f.c.net, f.c.net < 0 ? "neg" : "pos") : `<span style="color:#a35d00">${fmt(f.exp)}</span><br><small class="mut">متوقع</small>`}</td><td>${f.rem.EGP > 0.01 ? N(f.rem.EGP, "neg") : `<span class="mut">—</span>`}</td><td>${esc(staffBy(o.staffId)?.name || "الشركة")}</td></tr>`).join("")}</table></div>` : `<p class="mut">مفيش تأشيرات</p>`}`;
+  $("#vnew").onclick = newVisaModal;
+  $("#vdS").onclick = () => saveSettings({ visaCost: num($("#vdb").value), barcodeCost: num($("#vdr").value) }).then(() => { toast("اتحفظ"); viewVisas(); }).catch(e => toast(e.message));
+  $("#vf").onclick = e => { const b = e.target.closest("button"); if (!b) return; visF = b.dataset.k; viewVisas(); };
+  $$("[data-v]").forEach(r => r.onclick = () => location.hash = "#/visa/" + r.dataset.v);
+}
+function viewVisa(id) {
+  const o0 = S.ops.find(x => x.id === id); if (!o0) { $("#view").innerHTML = `<p>التأشيرة مش موجودة. <a href="#/visas">رجوع</a></p>`; return; }
+  const o = JSON.parse(JSON.stringify(o0)), f = visaFig(o), closed = o.status === "closed", d = visaDef();
+  const exec = (o.splits || []).find(s => s.role === "exec") || (o.splits || [])[0] || {};
+  const costRows = (o.costs || []).map((l, i) => ({ l, i })).sort((a, b) => Object.keys(VPARTS).indexOf(a.l.part || "other") - Object.keys(VPARTS).indexOf(b.l.part || "other"));
+  const has = p => (o.costs || []).some(l => l.part === p);
+  const sale = (o.sales || [])[0];
+  $("#view").innerHTML = `<div class="row"><a href="#/visas">← التأشيرات</a><h1 style="margin:0 8px">🛂 ${esc(o.details?.pax || accName(o.customer))}</h1><span class="n mut">${esc(o.no)} · ${esc(o.details?.mobile || "")}</span>${closed ? `<span class="tag closed">مقفولة ${esc(o.closedDate)}</span>` : `<span class="tag open">مفتوحة من ${f.days} يوم</span>`}<span class="sp"></span><a class="btn g sm" href="#/acc/${o.customer}">حساب العميل</a></div>
+  <div class="card vcard">
+   <div class="grid g4">
+    <div class="stat"><span>البيع</span><b>${N(f.c.saleE)} ج</b></div>
+    <div class="stat"><span>التكلفة لحد دلوقتي</span><b class="neg">${N(f.c.costE)} ج</b>${!closed && f.miss ? `<small class="mut">+ متوقع ${fmt(f.miss)} لسه متسجلش</small>` : ""}</div>
+    <div class="stat"><span>${closed ? "الربح" : "الربح المتوقع"}</span><b class="${(closed ? f.c.net : f.exp) < 0 ? "neg" : "pos"}">${N(closed ? f.c.net : f.exp)} ج</b>${!closed ? `<small class="mut">الفعلي لحد دلوقتي ${fmt(f.c.net)}</small>` : ""}</div>
+    <div class="stat"><span>العميل دفع</span><b class="pos">${N(f.paid.EGP)} ج</b>${f.rem.EGP > 0.01 ? `<small class="neg">باقي عليه ${fmt(f.rem.EGP)}</small>` : f.c.saleE ? `<small class="pos">خالص ✓</small>` : ""}</div>
+   </div><br>
+   <div class="grid g4">
+    <div><label>المرحلة</label><select id="vst">${Object.entries(VSTAGES).map(([k, t]) => `<option value="${k}" ${o.vstage === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div><label>سعر البيع</label><div class="row" style="gap:4px;flex-wrap:nowrap"><input id="vsale" inputmode="decimal" value="${sale ? num(sale.amount) : ""}" placeholder="لسه متحددش"><button class="btn g sm" id="vsaleS">حفظ</button></div></div>
+    <div><label>البائع (الربح في تارجته)</label><select id="vsel">${staffOpts(o.staffId, "🏢 الشركة")}</select></div>
+    <div><label>منفذ التأشيرة ونصيبه</label><div class="row" style="gap:4px;flex-wrap:nowrap"><select id="vex" style="min-width:90px">${staffOpts(exec.sid || "", "— مفيش —")}</select><select id="vexm" style="width:auto"><option value="profit">%</option><option value="fixed" ${exec.mode === "fixed" ? "selected" : ""}>ثابت</option></select><input id="vexv" inputmode="decimal" style="width:70px" value="${exec.value ? Math.abs(exec.value) : ""}"></div></div>
+   </div>
+   <label class="chk" style="margin-top:8px"><input type="checkbox" id="vbar" ${o.barcode ? "checked" : ""}> فيها باركود</label>
+  </div>
+  <div class="card vcard"><h2 style="margin-top:0">التكاليف</h2>
+   ${costRows.length ? `<table><tr><th>البند</th><th>سددنا من / لـ</th><th>المبلغ</th><th>التاريخ</th><th></th></tr>${costRows.map(({ l, i }) => `<tr><td><b>${VPARTS[l.part] || VPARTS.other}</b>${l.note ? `<br><small class="mut">${esc(l.note)}</small>` : ""}</td><td>${esc(accName(l.acc))}</td><td>${N(Math.abs(num(l.amount)), l.part === "refund" ? "pos" : "")} ${l.cur === "SAR" ? "ر" : "ج"}</td><td class="n">${esc(l.date || "")}</td><td>${closed ? "" : `<button class="btn red sm" data-rc="${i}">✕</button>`}</td></tr>`).join("")}</table>` : `<p class="mut">لسه مفيش تكاليف — المتوقع: تأشيرة (موعد + إنجاز) ${fmt(d.base)}${o.barcode ? ` + باركود ${fmt(d.bar)}` : ""}</p>`}
+   ${closed ? "" : `<div class="row vadd" style="gap:6px;margin-top:10px;align-items:flex-start"><select id="cp" style="width:auto">${Object.entries(VPARTS).filter(([k]) => k !== "barcode" || o.barcode).map(([k, t]) => `<option value="${k}" ${k === (!has("appt") ? "appt" : !has("enjaz") ? "enjaz" : o.barcode && !has("barcode") ? "barcode" : "other") ? "selected" : ""}>${t}</option>`).join("")}</select>
+    <div style="flex:2;min-width:160px">${pickerHTML("cacc", "", "supplier,cash,bank,custody,partner,company,customer", "سددنا من مين / لمين…")}</div><input id="ca" inputmode="decimal" placeholder="المبلغ" style="width:100px"><select id="cc" style="width:auto"><option value="EGP">ج</option><option value="SAR">ر</option></select><input id="cn" placeholder="ملاحظة" style="flex:1;min-width:90px"><button class="btn" id="cadd">+ إضافة</button></div>
+   <small class="mut">اختار الخزنة أو العهدة لو اتدفعت منها، أو اسم المورد / الشخص لو هو اللي سدد عننا (بتنزل عليه "له").</small>`}
+  </div>
+  <div class="card vcard"><h2 style="margin-top:0">دفعات العميل</h2>
+   ${(o.pays || []).length ? `<table><tr><th>من</th><th>دخلت في</th><th>المبلغ</th><th>التاريخ</th><th></th></tr>${o.pays.map((p, i) => `<tr><td>${esc(accName(p.from))}</td><td>${esc(accName(p.to))}</td><td>${N(p.amount)} ${p.cur === "SAR" ? "ر" : "ج"}</td><td class="n">${esc(p.date || o.date)}</td><td>${closed ? "" : `<button class="btn red sm" data-rp="${i}">✕</button>`}</td></tr>`).join("")}</table>` : `<p class="mut">لسه مفيش دفعات جوه العملية${f.paid.EGP ? " (فيه سداد من تحويلات منفصلة)" : ""}</p>`}
+   ${closed ? "" : `<div class="row" style="gap:6px;margin-top:10px;align-items:flex-start"><div style="flex:2;min-width:160px">${pickerHTML("pto", SET().visaPayTo || "", "cash,bank,custody", "دخلت في أنهي خزنة / حساب…")}</div><input id="pa" inputmode="decimal" placeholder="المبلغ" style="width:110px"><button class="btn" id="padd">+ دفعة</button></div>`}
+  </div>
+  <div class="row">${closed ? `<button class="btn g" id="vro">إعادة فتح</button><button class="btn o" id="vref">↩ استرداد بعد القفل</button>` : `<button class="btn" id="vclose" style="background:#1d7a3a">✔ قفل العملية ونزول الربح</button>`}<span class="sp"></span><a class="btn g sm" href="#/op/${o.id}/full">عرض كعملية</a><button class="btn red sm" id="vdel">حذف</button></div>`;
+  const save = (msg) => saveVisa(o, msg).then(() => viewVisa(id)).catch(e => toast(e.message));
+  const reSplit = () => { const sid = $("#vex").value, v = num($("#vexv").value); o.splits = sid && v ? [{ sid, mode: $("#vexm").value, value: v, role: "exec" }] : []; };
+  $("#vst").onchange = e => { o.vstage = e.target.value; save("اتحفظت المرحلة"); };
+  $("#vbar").onchange = e => { o.barcode = e.target.checked; save(); };
+  $("#vsel").onchange = e => { o.staffId = e.target.value; if (o.splits?.[0]?.sid === o.staffId) return toast("البائع والمنفذ نفس الشخص"); save("اتحفظ البائع"); };
+  ["vex", "vexm"].forEach(x => $("#" + x).onchange = () => { reSplit(); if ($("#vex").value && !num($("#vexv").value)) return; save("اتحفظ نصيب المنفذ"); });
+  $("#vexv").onchange = () => { if ($("#vex").value === o.staffId) return toast("البائع والمنفذ نفس الشخص"); reSplit(); save("اتحفظ نصيب المنفذ"); };
+  $("#vsaleS").onclick = () => { const v = num($("#vsale").value); o.sales = v ? [{ acc: o.customer, cur: "EGP", amount: v, note: "" }] : []; save("اتحفظ سعر البيع"); };
+  if ($("#cadd")) $("#cadd").onclick = async () => {
+    const part = $("#cp").value, a = num($("#ca").value), i = $("[name=cacc]");
+    if (!a) return toast("اكتب المبلغ"); if (!i.value.trim()) return toast("اكتب سددنا من مين");
+    try { await createPending($(".vadd")); } catch (e) { return toast(e.message); }
+    const acc = pid(i); if (!acc) return toast("اختار الحساب");
+    o.costs = (o.costs || []).concat([{ part, acc, cur: $("#cc").value, amount: part === "refund" ? -Math.abs(a) : Math.abs(a), note: $("#cn").value.trim(), date: today(), by: S.email }]);
+    if (part === "barcode") o.barcode = true;
+    save(`اتضاف ${VPARTS[part]} ${fmt(a)}`);
+  };
+  $$("[data-rc]").forEach(b => b.onclick = () => { if (!confirm("تمسح البند ده؟")) return; o.costs.splice(+b.dataset.rc, 1); save("اتمسح"); });
+  if ($("#padd")) $("#padd").onclick = () => {
+    const a = num($("#pa").value), to = pid($("[name=pto]")); if (!a) return toast("اكتب المبلغ"); if (!to) return toast("اختار الخزنة من القايمة");
+    o.pays = (o.pays || []).concat([{ from: o.customer, to, cur: "EGP", amount: a, date: today(), note: "دفعة تأشيرة" }]);
+    if (SET().visaPayTo !== to) saveSettings({ visaPayTo: to }).catch(() => { });
+    save(`اتسجلت دفعة ${fmt(a)}`);
+  };
+  $$("[data-rp]").forEach(b => b.onclick = () => { if (!confirm("تمسح الدفعة دي؟")) return; o.pays.splice(+b.dataset.rp, 1); save("اتمسحت"); });
+  if ($("#vclose")) $("#vclose").onclick = () => {
+    const c = calcOp(o);
+    if (!c.saleE && !confirm("مفيش سعر بيع. تقفلها كده؟")) return;
+    if (!has("appt") && !has("enjaz") && !confirm("لسه متسجلش تكلفة الموعد أو الإنجاز. تقفلها كده؟")) return;
+    if (!confirm(`قفل التأشيرة بربح ${fmt(c.net)} ج${f.rem.EGP > 0.01 ? ` (والعميل لسه عليه ${fmt(f.rem.EGP)})` : ""}؟`)) return;
+    o.status = "closed"; o.closedDate = today(); save("✅ اتقفلت ونزل الربح " + fmt(c.net));
+  };
+  if ($("#vro")) $("#vro").onclick = () => { if (!confirm("إعادة فتح التأشيرة؟ الربح هيتشال من الحسابات لحد ما تقفلها تاني.")) return; o.status = "open"; o.closedDate = ""; save("اتفتحت تاني"); };
+  if ($("#vref")) $("#vref").onclick = () => shopModal({ note: `استرداد تأشيرة ${o.no} ${o.details?.pax || ""}`.trim(), staffId: o.staffId || "", splits: o.splits || [] });
+  $("#vdel").onclick = async () => { if (!confirm(`حذف التأشيرة ${o.no}؟ (تقدر ترجعها من سجل التعديلات)`)) return; try { await api.commit([{ col: "ops", id: o.id, del: true }]); toast("اتحذفت"); location.hash = "#/visas"; } catch (e) { toast(e.message); } };
 }
