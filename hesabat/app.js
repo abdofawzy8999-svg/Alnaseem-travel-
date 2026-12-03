@@ -16,11 +16,12 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).
 const clean = o => JSON.parse(JSON.stringify(o));
 const CUR = { EGP: "جنيه", SAR: "ريال" };
 const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات", investor: "مستثمر", equity: "حقوق ملكية / المالك" };
-const TYPES = { ticket: "تذكرة طيران", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز", svisa: "تأشيرة سعودي" };
+const TYPES = { ticket: "تذكرة طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة سياحية الإمارات", visa: "تأشيرة لدولة أخرى", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
 const DETAILS = {
   ticket: [["pax", "اسم المسافر"], ["mobile", "موبايل المسافر"], ["pnr", "PNR"], ["route", "خط السير"], ["airline", "شركة الطيران"], ["travelDate", "تاريخ السفر", "date"]],
-  visa: [["pax", "الاسم"], ["mobile", "الموبايل"], ["visaType", "نوع التأشيرة"], ["passport", "رقم الطلب / المرجع"]],
+  visa: [["pax", "الاسم"], ["mobile", "الموبايل"], ["country", "الدولة"], ["visaType", "نوع التأشيرة"], ["passport", "رقم الطلب / المرجع"]],
+  uaevisa: [["pax", "الاسم"], ["mobile", "الموبايل"], ["visaType", "نوع التأشيرة"], ["passport", "رقم الطلب / المرجع"]],
   hotel: [["pax", "اسم النزيل"], ["mobile", "الموبايل"], ["hotel", "الفندق"], ["city", "المدينة"], ["checkIn", "دخول", "date"], ["checkOut", "خروج", "date"]],
   umrah: [["pax", "الاسم"], ["mobile", "الموبايل"], ["program", "البرنامج"], ["travelDate", "تاريخ السفر", "date"]],
   fx: [["fxAmount", "المبلغ المحوّل"], ["buyRate", "سعر الشراء"], ["sellRate", "سعر البيع"], ["desc", "بيان"]],
@@ -217,7 +218,7 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["visas", "🛂 التأشيرات"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
   $("#mnu").onclick = e => { e.stopPropagation(); $("#hdr").classList.toggle("open"); };
@@ -243,8 +244,8 @@ function route() {
   if (p === "m") viewMobile();
   else if (p === "home") viewHome();
   else if (p === "ops") viewOps();
-  else if (p === "op" && id === "new") viewOpForm(null);
-  else if (p === "op" && sub !== "full" && S.ops.find(o => o.id === id)?.type === "svisa") viewVisa(id);
+  else if (p === "op" && id === "new") sub === "svisa" ? viewVisaForm(null) : viewOpForm(null);
+  else if (p === "op" && !sub && S.ops.find(o => o.id === id)?.type === "svisa") viewVisa(id);
   else if (p === "op" && sub === "edit") viewOpForm(S.ops.find(o => o.id === id));
   else if (p === "visas") viewVisas();
   else if (p === "visa") viewVisa(id);
@@ -564,6 +565,7 @@ function viewOps() {
 
 /* ---------- op form ---------- */
 function viewOpForm(op) {
+  if (op?.type === "svisa") return viewVisaForm(op);
   const isNew = !op;
   if (!op && S.draft) { op = S.draft; S.draft = null; }
   op = op ? structuredClone(op) : { type: "ticket", date: today(), status: "open", details: {}, sales: [{ cur: "EGP" }], costs: [{ cur: "EGP" }], comms: [], pays: [], files: [] };
@@ -574,7 +576,7 @@ function viewOpForm(op) {
   <div class="row"><h1>${isNew ? "عملية جديدة" : "تعديل عملية " + esc(op.no)}</h1><span class="sp"></span>${isNew ? `<button type="button" class="btn o" id="aiB">✨ اكتب العملية بالكلام</button>` : ""}<a class="btn g" href="${isNew ? "#/ops" : "#/op/" + op.id}">إلغاء</a></div>
   <form id="fm" class="layout" autocomplete="off"><div>
    <div class="card"><div class="grid g4">
-    <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).filter(([k]) => !["shop", "svisa"].includes(k) || op.type === k).map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div><label>نوع العملية</label><select name="type">${Object.entries(TYPES).filter(([k]) => k !== "shop" || op.type === k).map(([k, t]) => `<option value="${k}" ${op.type === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div><label>التاريخ</label><input type="date" name="date" value="${esc(op.date)}"></div>
     <div style="grid-column:span 2"><label>العميل (اسم أو موبايل) — مش موجود؟ اكتب الاسم وهيتعمل حساب</label>${pickerHTML("customer", op.customer, "customer,company,supplier", "ابحث باسم العميل أو رقمه…")}</div>
    </div><br><div class="grid g4" id="det"></div></div>
@@ -612,7 +614,7 @@ function viewOpForm(op) {
   const drawDet = () => { const t = Q("type").value; const old = readDet(); $("#det").innerHTML = DETAILS[t].map(([k, lb, ty]) => `<div><label>${lb}</label><input name="d_${k}" type="${ty || "text"}" value="${esc(old[k] ?? op.details?.[k] ?? "")}"></div>`).join(""); };
   const readDet = () => Object.fromEntries($$("[name^=d_]", fm).map(i => [i.name.slice(2), i.value.trim()]).filter(([, v]) => v));
   drawDet();
-  Q("type").onchange = drawDet;
+  Q("type").onchange = () => { if (Q("type").value !== "svisa") return drawDet(); if (!isNew) { toast("نوع العملية مش بيتغير لتأشيرة سعودي بعد الحفظ — افتح عملية جديدة"); Q("type").value = op.type; return; } S.dirty = false; viewVisaForm({ date: Q("date").value || today(), details: { pax: $("[name=d_pax]", fm)?.value || "", mobile: $("[name=d_mobile]", fm)?.value || "" } }); };
   const read = () => {
     const rows = k => $$(`#${k} .ln`).map(r => {
       const g = n => r.querySelector(`[name=${n}]`);
@@ -1374,7 +1376,7 @@ function viewMobile() {
     : x.d.kind === "manual" ? `<div class="mrow"><b>📝 ${esc(x.d.no)}</b> ${esc(accName(x.d.acc))} ${x.d.side === "debit" ? "عليه" : "له"}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`
     : `<div class="mrow"><b>💸 ${esc(x.d.no)}</b> ${esc(accName(x.d.from))} ← ${esc(accName(x.d.to))}<span>${fmt(x.d.amount)} ${CUR[x.d.cur]}</span></div>`).join("") : `<p class="mut">لسه مفيش</p>`}
    <p style="margin-top:10px"><a href="#/home">فتح النظام الكامل ←</a></p></div>`;
-  $(".mtabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.t === "ai") return aiModal(); if (b.dataset.t === "open") { location.hash = "#/open"; return; } if (b.dataset.t === "visas") { location.hash = "#/visas"; return; } if (b.dataset.t === "fx") return fxModal(); if (b.dataset.t === "entry") return entryModal(); mTab = b.dataset.t; viewMobile(); };
+  $(".mtabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.t === "ai") return aiModal(); if (b.dataset.t === "open") { location.hash = "#/open"; return; } if (b.dataset.t === "visas") { location.hash = "#/op/new/svisa"; return; } if (b.dataset.t === "fx") return fxModal(); if (b.dataset.t === "entry") return entryModal(); mTab = b.dataset.t; viewMobile(); };
   const f = $("#mf"), q = n => f.querySelector(`[name=${n}]`);
   bindPickers(f);
   f.addEventListener("input", () => { S.dirty = true; });
@@ -2536,7 +2538,7 @@ function viewVisa(id) {
   const costRows = (o.costs || []).map((l, i) => ({ l, i })).sort((a, b) => Object.keys(VPARTS).indexOf(a.l.part || "other") - Object.keys(VPARTS).indexOf(b.l.part || "other"));
   const has = p => (o.costs || []).some(l => l.part === p);
   const sale = (o.sales || [])[0];
-  $("#view").innerHTML = `<div class="row"><a href="#/visas">← التأشيرات</a><h1 style="margin:0 8px">🛂 ${esc(o.details?.pax || accName(o.customer))}</h1><span class="n mut">${esc(o.no)} · ${esc(o.details?.mobile || "")}</span>${closed ? `<span class="tag closed">مقفولة ${esc(o.closedDate)}</span>` : `<span class="tag open">مفتوحة من ${f.days} يوم</span>`}<span class="sp"></span><a class="btn g sm" href="#/acc/${o.customer}">حساب العميل</a></div>
+  $("#view").innerHTML = `<div class="row"><a href="#/ops">← العمليات</a><h1 style="margin:0 8px">🛂 ${esc(o.details?.pax || accName(o.customer))}</h1><span class="n mut">${esc(o.no)} · ${esc(o.details?.mobile || "")}</span>${closed ? `<span class="tag closed">مقفولة ${esc(o.closedDate)}</span>` : `<span class="tag open">مفتوحة من ${f.days} يوم</span>`}<span class="sp"></span><a class="btn" href="#/op/${o.id}/edit">✏️ تعديل الكل</a><a class="btn g sm" href="#/acc/${o.customer}">حساب العميل</a></div>
   <div class="card vcard">
    <div class="grid g4">
     <div class="stat"><span>البيع</span><b>${N(f.c.saleE)} ج</b></div>
@@ -2597,5 +2599,94 @@ function viewVisa(id) {
   };
   if ($("#vro")) $("#vro").onclick = () => { if (!confirm("إعادة فتح التأشيرة؟ الربح هيتشال من الحسابات لحد ما تقفلها تاني.")) return; o.status = "open"; o.closedDate = ""; save("اتفتحت تاني"); };
   if ($("#vref")) $("#vref").onclick = () => shopModal({ note: `استرداد تأشيرة ${o.no} ${o.details?.pax || ""}`.trim(), staffId: o.staffId || "", splits: o.splits || [] });
-  $("#vdel").onclick = async () => { if (!confirm(`حذف التأشيرة ${o.no}؟ (تقدر ترجعها من سجل التعديلات)`)) return; try { await api.commit([{ col: "ops", id: o.id, del: true }]); toast("اتحذفت"); location.hash = "#/visas"; } catch (e) { toast(e.message); } };
+  $("#vdel").onclick = async () => { if (!confirm(`حذف التأشيرة ${o.no}؟ (تقدر ترجعها من سجل التعديلات)`)) return; try { await api.commit([{ col: "ops", id: o.id, del: true }]); toast("اتحذفت"); location.hash = "#/ops"; } catch (e) { toast(e.message); } };
+}
+
+/* ---------- full Saudi visa form (new + edit) — opened from "عملية جديدة" when the type is تأشيرة سياحية السعودية ---------- */
+function viewVisaForm(op) {
+  const isNew = !op?.id;
+  const o = op?.id ? JSON.parse(JSON.stringify(op)) : { type: "svisa", date: today(), details: {}, sales: [], costs: [], pays: [], splits: [], barcode: false, vstage: "new", status: "open", staffId: myStaff()?.id || "" };
+  const exec = (o.splits || []).find(s => s.role === "exec") || (o.splits || [])[0] || {};
+  const sale = (o.sales || [])[0];
+  const costs = (o.costs || []).length ? o.costs : [{ part: "appt" }, { part: "enjaz" }];
+  const d = visaDef();
+  const costRow = (l = {}) => `<div class="row vcr" style="gap:6px;margin-top:6px;align-items:flex-start;flex-wrap:wrap" data-date="${esc(l.date || "")}"><select name="cpart" style="width:auto">${Object.entries(VPARTS).map(([k, t]) => `<option value="${k}" ${(l.part || "other") === k ? "selected" : ""}>${t}</option>`).join("")}</select>
+    <div style="flex:2;min-width:170px">${pickerHTML("cacc", l.acc || "", "supplier,cash,bank,custody,partner,company,customer", "سددنا من مين…")}</div><input name="camt" inputmode="decimal" placeholder="المبلغ" style="width:110px" value="${l.amount ? Math.abs(num(l.amount)) : ""}"><select name="ccur" style="width:auto"><option value="EGP">ج</option><option value="SAR" ${l.cur === "SAR" ? "selected" : ""}>ر</option></select><input name="cnote" placeholder="ملاحظة" style="flex:1;min-width:90px" value="${esc(l.note || "")}"><button type="button" class="btn red sm" data-x>✕</button></div>`;
+  const payRow = (p = {}) => `<div class="row vpr" style="gap:6px;margin-top:6px;align-items:flex-start;flex-wrap:wrap"><div style="flex:2;min-width:170px">${pickerHTML("pto", p.to || SET().visaPayTo || "", "cash,bank,custody", "دخلت في أنهي خزنة…")}</div><input name="pamt" inputmode="decimal" placeholder="المبلغ" style="width:110px" value="${p.amount ? num(p.amount) : ""}"><input name="pdate" type="date" style="width:auto" value="${esc(p.date || today())}"><button type="button" class="btn red sm" data-x>✕</button></div>`;
+  $("#view").innerHTML = `<div id="dls">${datalists()}</div>
+  <div class="row"><h1>${isNew ? "عملية جديدة" : "تعديل " + esc(o.no)}</h1><span class="sp"></span><a class="btn g" href="${isNew ? "#/ops" : "#/op/" + o.id}">إلغاء</a></div>
+  <form id="vf" autocomplete="off" class="card">
+   <div class="grid g4">
+    <div><label>نوع العملية</label><select id="vtype">${Object.entries(TYPES).filter(([k]) => k !== "shop").map(([k, t]) => `<option value="${k}" ${k === "svisa" ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div><label>التاريخ</label><input id="vdate" type="date" value="${esc(o.date)}"></div>
+    <div><label>اسم صاحب التأشيرة *</label><input id="vn" value="${esc(o.details?.pax || "")}"></div>
+    <div><label>الموبايل</label><input id="vm" inputmode="tel" value="${esc(o.details?.mobile || "")}"></div>
+    <div><label>حساب العميل (لو غير صاحب التأشيرة)</label>${pickerHTML("vcust", o.customer || "", "customer,company,supplier", "")}</div>
+    <div><label>سعر البيع</label><input id="vs" inputmode="decimal" value="${sale ? num(sale.amount) : ""}"></div>
+    <div><label>المرحلة</label><select id="vst">${Object.entries(VSTAGES).map(([k, t]) => `<option value="${k}" ${o.vstage === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div><label class="chk" style="margin-top:28px"><input type="checkbox" id="vbar" ${o.barcode ? "checked" : ""}> فيها باركود</label></div>
+    <div><label>البائع (الربح في تارجته)</label><select id="vsel">${staffOpts(o.staffId, "🏢 الشركة")}</select></div>
+    <div><label>منفذ التأشيرة</label><select id="vex">${staffOpts(exec.sid || "", "— مفيش —")}</select></div>
+    <div><label>نصيب المنفذ</label><div class="row" style="gap:4px;flex-wrap:nowrap"><select id="vexm" style="width:auto"><option value="profit">% من الربح</option><option value="fixed" ${exec.mode === "fixed" ? "selected" : ""}>مبلغ ثابت</option></select><input id="vexv" inputmode="decimal" style="width:80px" value="${exec.value ? Math.abs(exec.value) : ""}"></div></div>
+   </div>
+   <h3>التكاليف <small class="mut">(أي بند تقدر تسيبه فاضي وتكمله بعدين)</small></h3><div id="vcosts">${costs.map(costRow).join("")}</div>
+   <button type="button" class="btn g sm" id="vcadd" style="margin-top:6px">+ بند تكلفة</button>
+   <h3>دفعات العميل</h3><div id="vpays">${(o.pays || []).map(payRow).join("")}</div>
+   <button type="button" class="btn g sm" id="vpadd" style="margin-top:6px">+ دفعة</button>
+   <div id="vsum" style="margin-top:14px;padding:12px 14px;border:1px solid #dfe5ef;border-radius:12px;background:#f7f9fd;font-size:15px;line-height:1.9"></div>
+   <label class="chk" style="margin-top:10px"><input type="checkbox" id="vcl" ${o.status === "closed" ? "checked" : ""}> العملية خلصت — اقفلها ونزّل الربح</label>
+   <br><button type="button" class="btn" id="vsave">حفظ</button>
+  </form>`;
+  const F = $("#vf");
+  const addBar = () => { if ($("#vbar").checked && !$$("#vcosts [name=cpart]").some(s => s.value === "barcode")) { $("#vcosts").insertAdjacentHTML("beforeend", costRow({ part: "barcode" })); } };
+  const read = () => {
+    const sid = $("#vsel").value, ex = $("#vex").value, exv = num($("#vexv").value);
+    const rows = $$("#vcosts .vcr").map(r => ({ part: r.querySelector("[name=cpart]").value, acc: pid(r.querySelector("[name=cacc]")), txt: r.querySelector("[name=cacc]").value.trim(), amt: num(r.querySelector("[name=camt]").value), cur: r.querySelector("[name=ccur]").value, note: r.querySelector("[name=cnote]").value.trim(), date: r.dataset.date || today() }));
+    const pays = $$("#vpays .vpr").map(r => ({ to: pid(r.querySelector("[name=pto]")), txt: r.querySelector("[name=pto]").value.trim(), amount: num(r.querySelector("[name=pamt]").value), date: r.querySelector("[name=pdate]").value || today() }));
+    return { sid, ex, exv, rows, pays, sale: num($("#vs").value) };
+  };
+  const sum = () => {
+    const r = read(), tmp = { ...o, barcode: $("#vbar").checked, sales: r.sale ? [{ acc: "x", cur: "EGP", amount: r.sale }] : [], costs: r.rows.filter(x => x.amt).map(x => ({ part: x.part, acc: "y", cur: x.cur, amount: x.part === "refund" ? -x.amt : x.amt })), saleRate: sarRate(), buyRate: sarRate() };
+    const c = calcOp(tmp), has = p => tmp.costs.some(l => l.part === p);
+    const miss = (has("appt") || has("enjaz") ? 0 : d.base) + (tmp.barcode && !has("barcode") ? d.bar : 0);
+    const paid = r.pays.reduce((s, p) => s + p.amount, 0);
+    $("#vsum").innerHTML = `<div>البيع <b>${fmt(c.saleE)}</b> − التكلفة <b>${fmt(c.costE)}</b>${miss ? ` <small class="mut">(+ متوقع ${fmt(miss)} لسه متسجلش)</small>` : ""} = ${miss ? "ربح متوقع" : "الربح"} <b class="${c.net - miss < 0 ? "neg" : "pos"}">${fmt(r2(c.net - miss))} ج</b> · العميل دفع <b>${fmt(paid)}</b>${c.saleE - paid > 0.01 ? ` · باقي عليه <b class="neg">${fmt(c.saleE - paid)}</b>` : ""}</div>`;
+  };
+  F.addEventListener("input", () => { S.dirty = true; sum(); }); F.addEventListener("change", sum);
+  F.addEventListener("click", e => { const x = e.target.closest("[data-x]"); if (x) { x.closest(".row").remove(); sum(); } });
+  $("#vbar").onchange = () => { addBar(); sum(); };
+  $("#vcadd").onclick = () => { $("#vcosts").insertAdjacentHTML("beforeend", costRow({ part: "other" })); };
+  $("#vpadd").onclick = () => { $("#vpays").insertAdjacentHTML("beforeend", payRow()); };
+  $("#vtype").onchange = e => { if (!isNew) { toast("نوع العملية مش بيتغير بعد الحفظ"); e.target.value = "svisa"; return; } S.draft = { type: e.target.value, date: $("#vdate").value || today(), status: "open", details: { pax: $("#vn").value.trim(), mobile: $("#vm").value.trim() }, sales: [{ cur: "EGP", amount: $("#vs").value }], costs: [{ cur: "EGP" }], comms: [], pays: [], files: [] }; S.dirty = false; viewOpForm(null); };
+  addBar(); sum();
+  let busy = false;
+  $("#vsave").onclick = async () => {
+    if (busy) return;
+    const name = $("#vn").value.trim(), phone = $("#vm").value.replace(/\s/g, "");
+    if (!name) return toast("اكتب اسم صاحب التأشيرة");
+    let r = read();
+    if (r.ex && r.ex === r.sid) return toast("البائع والمنفذ نفس الشخص");
+    if (r.rows.some(x => x.amt && !x.txt)) return toast("كل تكلفة مكتوب مبلغها لازم يكون جنبها سددنا من مين");
+    if (r.pays.some(p => p.amount && !p.txt)) return toast("اختار الخزنة اللي دخلت فيها الدفعة");
+    busy = true; $("#vsave").textContent = "جاري الحفظ…";
+    try {
+      const ci = $("[name=vcust]"); if (!ci.value.trim()) { ci.value = name; ci.dataset.id = ""; }
+      await createPending(F, i => i.name === "vcust" ? phone : "");
+      r = read();
+      if (r.pays.some(p => p.amount && !p.to)) throw new Error("اختار الخزنة من القايمة");
+      const cust = pid(ci);
+      o.date = $("#vdate").value || today(); o.customer = cust; o.details = { ...(o.details || {}), pax: name, mobile: phone };
+      o.sales = r.sale ? [{ acc: cust, cur: "EGP", amount: r.sale, note: "" }] : [];
+      o.costs = r.rows.filter(x => x.amt && x.acc).map(x => ({ part: x.part, acc: x.acc, cur: x.cur, amount: x.part === "refund" ? -x.amt : x.amt, note: x.note, date: x.date, by: S.email }));
+      o.pays = r.pays.filter(p => p.amount && p.to).map(p => ({ from: cust, to: p.to, cur: "EGP", amount: p.amount, date: p.date, note: "دفعة تأشيرة" }));
+      o.barcode = $("#vbar").checked || o.costs.some(l => l.part === "barcode"); o.vstage = $("#vst").value;
+      o.staffId = r.sid; o.splits = r.ex && r.exv ? [{ sid: r.ex, mode: $("#vexm").value, value: r.exv, role: "exec" }] : [];
+      o.comms = o.comms || []; o.files = o.files || []; o.commIds = o.commIds || []; o.saleRate = o.saleRate || sarRate() || ""; o.buyRate = o.buyRate || sarRate() || "";
+      const cl = $("#vcl").checked; o.closedDate = cl ? (o.status === "closed" && o.closedDate ? o.closedDate : today()) : ""; o.status = cl ? "closed" : "open";
+      if (isNew) { o.id = api.newId("ops"); o.no = await api.nextNo("op"); o.createdAt = Date.now(); o.createdBy = S.email; }
+      const to = o.pays[0]?.to; if (to && SET().visaPayTo !== to) saveSettings({ visaPayTo: to }).catch(() => { });
+      await saveVisa(o, `✅ اتحفظت ${o.no}${cl ? " واتقفلت" : ""}`);
+      S.dirty = false; location.hash = "#/op/" + o.id;
+    } catch (e) { toast("لم يتم الحفظ: " + e.message); busy = false; $("#vsave").textContent = "حفظ"; }
+  };
 }
