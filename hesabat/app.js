@@ -2475,7 +2475,7 @@ function dayDetail(k, s) {
    seller = staffId (gets the profit in his target) · executor = split (% of profit or fixed)
    ==================================================================================== */
 const VPARTS = { appt: "حجز موعد", enjaz: "إنجاز", barcode: "باركود", other: "تكلفة تانية", refund: "↩ استرداد" };
-const VSTAGES = { new: "جديدة", booked: "اتحجز الموعد", submitted: "اترفعت", approved: "اتقبلت ✓", rejected: "اترفضت ✗", cancelled: "اتلغت" };
+const VSTAGES = { new: "جديدة", booked: "اتحجز الموعد", enjaz: "اتسدد إنجاز", approved: "اتقبلت ✓", rejected: "اترفضت ✗" };
 const visaDef = () => ({ base: num(SET().visaCost) || 7400, bar: num(SET().barcodeCost) || 6250 });
 // cost not entered yet, at the usual price: appointment + enjaz together ≈ base (7,400); barcode ≈ bar (6,250)
 function visaMiss(o) {
@@ -2560,13 +2560,13 @@ function viewVisa(id) {
    </div><br>
    <div class="grid g4">
     <div><label>المرحلة</label><select id="vst">${Object.entries(VSTAGES).map(([k, t]) => `<option value="${k}" ${o.vstage === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-    <div><label>سعر البيع</label><div class="row" style="gap:4px;flex-wrap:nowrap"><input id="vsale" inputmode="decimal" value="${sale ? num(sale.amount) : ""}" placeholder="لسه متحددش"><button class="btn g sm" id="vsaleS">حفظ</button></div></div>
+    <div><label>سعر البيع</label><div class="row" style="gap:4px;flex-wrap:nowrap"><input id="vsale" inputmode="decimal" value="${sale ? num(sale.amount) : ""}" placeholder="لسه متحددش"><button class="btn g sm" id="vsaleS">حفظ</button></div><label class="chk" style="margin-top:6px"><input type="checkbox" id="vbar" ${o.barcode ? "checked" : ""}> شاملة باركود</label></div>
     <div><label>البائع (الربح في تارجته)</label><select id="vsel">${staffOpts(o.staffId, "🏢 الشركة")}</select></div>
     <div><label>منفذ التأشيرة ونصيبه</label><div class="row" style="gap:4px;flex-wrap:nowrap"><select id="vex" style="min-width:90px">${staffOpts(exec.sid || "", "— مفيش —")}</select><select id="vexm" style="width:auto"><option value="profit">%</option><option value="fixed" ${exec.mode === "fixed" ? "selected" : ""}>ثابت</option></select><input id="vexv" inputmode="decimal" style="width:70px" value="${exec.value ? Math.abs(exec.value) : ""}"></div></div>
    </div>
-   <label class="chk" style="margin-top:8px"><input type="checkbox" id="vbar" ${o.barcode ? "checked" : ""}> فيها باركود</label>
   </div>
   ${!closed && ["rejected", "cancelled"].includes(o.vstage) ? (() => { const en = (o.costs || []).find(l => l.part === "enjaz") || (o.costs || []).find(l => l.part !== "refund") || {}; return `<div class="card vcard" style="border:2px solid #c0392b"><h2 style="margin-top:0">↩ الاسترداد — التأشيرة ${VSTAGES[o.vstage]}</h2>
+   ${(o.costs || []).some(l => l.part === "barcode") ? `<p style="font-size:13px">✓ الباركود (${fmt((o.costs || []).filter(l => l.part === "barcode").reduce((s2, l) => s2 + num(l.amount), 0))} ج) هيترجع بالكامل على نفس الحساب اللي اتسدد منه — اكتب تحت استرداد الإنجاز بس.</p>` : ""}
    <p class="mut" style="font-size:13px">أول ما فلوس الاسترداد ترجع اكتب المبلغ اللي رجع، والمبلغ اللي هيرجع للعميل. الفرق هيبقى ربح (أو خسارة) ينزل في تارجت البائع والمنفذ بنفس النسب، والعملية هتتقفل.</p>
    <div class="grid g4"><div><label>رجع كام</label><input id="rfa" inputmode="decimal" placeholder="مثلاً 5000"></div>
    <div><label>رجع على حساب</label>${pickerHTML("rfacc", en.acc || "", "supplier,cash,bank,custody,partner,company,customer", "")}</div>
@@ -2610,10 +2610,11 @@ function viewVisa(id) {
     save(`اتسجلت دفعة ${fmt(a)}`);
   };
   $$("[data-rp]").forEach(b => b.onclick = () => { if (!confirm("تمسح الدفعة دي؟")) return; o.pays.splice(+b.dataset.rp, 1); save("اتمسحت"); });
+  const barRef = () => (o.costs || []).filter(l => l.part === "barcode" && num(l.amount)).map(l => ({ part: "refund", acc: l.acc, cur: l.cur, amount: -Math.abs(num(l.amount)), note: "استرداد الباركود بالكامل", date: today(), by: S.email }));
   if ($("#rfok")) {
     const calcR = () => {
       const back = num($("#rfa").value), toCust = num($("#rfc").value), saleNow = num((o.sales || [])[0]?.amount);
-      const t = JSON.parse(JSON.stringify(o)); t.sales = saleNow ? [{ acc: o.customer, cur: "EGP", amount: r2(saleNow - toCust) }] : []; t.costs = (t.costs || []).concat(back ? [{ part: "refund", acc: "x", cur: "EGP", amount: -back }] : []);
+      const t = JSON.parse(JSON.stringify(o)); t.sales = saleNow ? [{ acc: o.customer, cur: "EGP", amount: r2(saleNow - toCust) }] : []; t.costs = (t.costs || []).concat(back ? [{ part: "refund", acc: "x", cur: "EGP", amount: -back }] : [], barRef());
       const c = calcOp(t); $("#rfsum").innerHTML = `البيع بعد الرد ${fmt(saleNow - toCust)} − التكلفة بعد الاسترداد ${fmt(c.costE)} = <b class="${c.net < 0 ? "neg" : "pos"}">${c.net < 0 ? "خسارة" : "ربح"} ${fmt(Math.abs(c.net))} ج</b>`; return { back, toCust, saleNow };
     };
     $$("#rfa,#rfc").forEach(i => i.oninput = calcR); calcR();
@@ -2624,7 +2625,7 @@ function viewVisa(id) {
       try { await createPending($("#view")); } catch (e) { return toast(e.message); }
       const racc = pid($("[name=rfacc]")), pay = pid($("[name=rfpay]"));
       if (back && !racc) return toast("اختار الحساب اللي رجع عليه الاسترداد");
-      if (back) o.costs = (o.costs || []).concat([{ part: "refund", acc: racc, cur: "EGP", amount: -back, note: "استرداد " + VSTAGES[o.vstage], date: today(), by: S.email }]);
+      o.costs = (o.costs || []).concat(back ? [{ part: "refund", acc: racc, cur: "EGP", amount: -back, note: "استرداد " + (VSTAGES[o.vstage] || ""), date: today(), by: S.email }] : [], barRef());
       if (toCust) { o.saleOrig = o.saleOrig || saleNow; o.custRefund = toCust; o.sales = [{ acc: o.customer, cur: "EGP", amount: r2(saleNow - toCust), note: `بعد رد ${fmt(toCust)} للعميل` }]; }
       if (toCust && pay) o.pays = (o.pays || []).concat([{ from: pay, to: o.customer, cur: "EGP", amount: toCust, date: today(), note: "رد للعميل" }]);
       o.status = "closed"; o.closedDate = today();
@@ -2646,7 +2647,7 @@ function viewVisa(id) {
 /* ---------- full Saudi visa form (new + edit) — opened from "عملية جديدة" when the type is تأشيرة سياحية السعودية ---------- */
 function viewVisaForm(op) {
   const isNew = !op?.id;
-  const o = op?.id ? JSON.parse(JSON.stringify(op)) : { type: "svisa", date: today(), details: {}, sales: [], costs: [], pays: [], splits: [], barcode: false, vstage: "new", status: "open", staffId: myStaff()?.id || "" };
+  const o = op?.id ? JSON.parse(JSON.stringify(op)) : { type: "svisa", date: today(), details: {}, sales: [], costs: [], pays: [], splits: [], barcode: true, vstage: "new", status: "open", staffId: myStaff()?.id || "" };
   const exec = (o.splits || []).find(s => s.role === "exec") || (o.splits || [])[0] || {};
   const sale = (o.sales || [])[0];
   const costs = (o.costs || []).length ? o.costs : [{ part: "appt" }, { part: "enjaz" }];
@@ -2663,9 +2664,8 @@ function viewVisaForm(op) {
     <div><label>اسم صاحب التأشيرة *</label><input id="vn" value="${esc(o.details?.pax || "")}"></div>
     <div><label>الموبايل</label><input id="vm" inputmode="tel" value="${esc(o.details?.mobile || "")}"></div>
     <div><label>حساب العميل (لو غير صاحب التأشيرة)</label>${pickerHTML("vcust", o.customer || "", "customer,company,supplier", "")}</div>
-    <div><label>سعر البيع</label><input id="vs" inputmode="decimal" value="${sale ? num(sale.amount) : ""}"></div>
+    <div><label>سعر البيع</label><input id="vs" inputmode="decimal" value="${sale ? num(sale.amount) : ""}"><label class="chk" style="margin-top:6px"><input type="checkbox" id="vbar" ${o.barcode ? "checked" : ""}> شاملة باركود</label></div>
     <div><label>المرحلة</label><select id="vst">${Object.entries(VSTAGES).map(([k, t]) => `<option value="${k}" ${o.vstage === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-    <div><label class="chk" style="margin-top:28px"><input type="checkbox" id="vbar" ${o.barcode ? "checked" : ""}> فيها باركود</label></div>
     <div><label>البائع (الربح في تارجته)</label><select id="vsel">${staffOpts(o.staffId, "🏢 الشركة")}</select></div>
     <div><label>منفذ التأشيرة</label><select id="vex">${staffOpts(exec.sid || "", "— مفيش —")}</select></div>
     <div><label>نصيب المنفذ</label><div class="row" style="gap:4px;flex-wrap:nowrap"><select id="vexm" style="width:auto"><option value="profit">% من الربح</option><option value="fixed" ${exec.mode === "fixed" ? "selected" : ""}>مبلغ ثابت</option></select><input id="vexv" inputmode="decimal" style="width:80px" value="${exec.value ? Math.abs(exec.value) : ""}"></div></div>
