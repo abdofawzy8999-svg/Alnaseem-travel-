@@ -423,6 +423,8 @@ function alerts(B, L) {
   const A = [];
   const late = S.accounts.filter(a => isPerson(a.kind) && ((B[a.id]?.EGP || 0) > 0 || (B[a.id]?.SAR || 0) > 0) && daysSince(L[a.id]) > 15);
   if (late.length) A.push(`<a href="#/collect">⏰ <b>${late.length}</b> حساب عليهم فلوس ومفيش حركة من أكتر من 15 يوم — إجمالي ${fmt(late.reduce((s, a) => s + Math.max(0, B[a.id]?.EGP || 0), 0))} ج</a>`);
+  const rejV = S.ops.filter(o => o.type === "svisa" && o.status !== "closed" && ["rejected", "cancelled"].includes(o.vstage));
+  if (rejV.length) A.push(`<a href="#/open">↩ <b>${rejV.length}</b> تأشيرة مرفوضة / ملغية مستنية الاسترداد</a>`);
   const oldOpen = S.ops.filter(o => o.status !== "closed" && daysSince(o.date) > 7);
   if (oldOpen.length) A.push(`<a href="#/ops">📂 <b>${oldOpen.length}</b> عملية مفتوحة من أكتر من أسبوع: ${oldOpen.slice(0, 4).map(o => esc(o.no)).join("، ")}${oldOpen.length > 4 ? "…" : ""}</a>`);
   S.accounts.filter(a => a.kind === "custody" && (B[a.id]?.EGP || 0) > custodyLimit()).forEach(a => A.push(`<a href="#/acc/${a.id}">👛 عهدة <b>${esc(a.name)}</b> وصلت ${fmt(B[a.id].EGP)} ج (الحد ${fmt(custodyLimit())})</a>`));
@@ -1684,10 +1686,12 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") acClose(); }
 let opnQ = "", opnT = "";
 function viewOpen() {
   const B = balances(), mob = document.body.classList.contains("mob") || innerWidth < 700;
+  const rej = S.ops.filter(o => o.type === "svisa" && o.status !== "closed" && ["rejected", "cancelled"].includes(o.vstage));
   $("#view").innerHTML = `<div class="row"><h1>العمليات المفتوحة</h1><span class="sp"></span>${mob ? `<a class="btn g sm" href="#/m">← الإدخال السريع</a>` : ""}</div>
+  ${rej.length ? `<div class="card" style="border:2px solid #c0392b"><h2 style="margin-top:0">↩ تأشيرات مرفوضة / ملغية مستنية الاسترداد (${rej.length})</h2><div class="tw"><table><tr><th>رقم</th><th>الاسم</th><th>الحالة</th><th>من</th><th>التكلفة المدفوعة</th></tr>${rej.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td>${esc(o.details?.pax || accName(o.customer))}</td><td>${VSTAGES[o.vstage]}</td><td>${daysSince(o.date)} يوم</td><td>${N(o.calc?.costE)}</td></tr>`).join("")}</table></div></div>` : ""}
   <div class="card row"><input id="oq" style="flex:1;min-width:200px" placeholder="ابحث: اسم العميل، موبايل، رقم القيد، PNR، المسافر، الموظف…" value="${esc(opnQ)}">
    <select id="ot" style="width:auto"><option value="">كل الأنواع</option>${Object.entries(TYPES).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></div><div id="or"></div>`;
-  $("#ot").value = opnT;
+  $("#ot").value = opnT; $$(".card tr[data-o]").forEach(r => r.onclick = () => location.hash = "#/op/" + r.dataset.o);
   const run = () => {
     opnQ = $("#oq").value.trim(); opnT = $("#ot").value; const q = normAr(opnQ), qd = opnQ.replace(/\D/g, "");
     const list = S.ops.filter(o => o.status !== "closed" && (!opnT || o.type === opnT) && (!q || (() => {
@@ -2473,10 +2477,18 @@ function dayDetail(k, s) {
 const VPARTS = { appt: "حجز موعد", enjaz: "إنجاز", barcode: "باركود", other: "تكلفة تانية", refund: "↩ استرداد" };
 const VSTAGES = { new: "جديدة", booked: "اتحجز الموعد", submitted: "اترفعت", approved: "اتقبلت ✓", rejected: "اترفضت ✗", cancelled: "اتلغت" };
 const visaDef = () => ({ base: num(SET().visaCost) || 7400, bar: num(SET().barcodeCost) || 6250 });
+// cost not entered yet, at the usual price: appointment + enjaz together ≈ base (7,400); barcode ≈ bar (6,250)
+function visaMiss(o) {
+  const d = visaDef(), rate = num(o.buyRate) || sarRate() || 0, L = o.costs || [];
+  const sumP = p => L.filter(l => l.part === p).reduce((s, l) => s + num(l.amount) * (l.cur === "SAR" ? rate : 1), 0);
+  const has = p => L.some(l => l.part === p && num(l.amount));
+  if (["rejected", "cancelled"].includes(o.vstage)) return 0;
+  return r2((has("enjaz") ? 0 : Math.max(0, d.base - sumP("appt"))) + (o.barcode && !has("barcode") ? d.bar : 0));
+}
 function visaFig(o) {
   const c = calcOp(o), d = visaDef(), has = p => (o.costs || []).some(l => l.part === p && num(l.amount));
   // expected = real costs so far + the usual price of any main part not entered yet
-  const miss = (has("appt") || has("enjaz") ? 0 : d.base) + (o.barcode && !has("barcode") ? d.bar : 0);
+  const miss = visaMiss(o);
   const B = balances(), ps = payStatus(o, B);
   return { c, exp: r2(c.net - miss), miss, paid: ps.paid, rem: ps.rem, ps, days: daysSince(o.date) ?? 0 };
 }
@@ -2554,6 +2566,14 @@ function viewVisa(id) {
    </div>
    <label class="chk" style="margin-top:8px"><input type="checkbox" id="vbar" ${o.barcode ? "checked" : ""}> فيها باركود</label>
   </div>
+  ${!closed && ["rejected", "cancelled"].includes(o.vstage) ? (() => { const en = (o.costs || []).find(l => l.part === "enjaz") || (o.costs || []).find(l => l.part !== "refund") || {}; return `<div class="card vcard" style="border:2px solid #c0392b"><h2 style="margin-top:0">↩ الاسترداد — التأشيرة ${VSTAGES[o.vstage]}</h2>
+   <p class="mut" style="font-size:13px">أول ما فلوس الاسترداد ترجع اكتب المبلغ اللي رجع، والمبلغ اللي هيرجع للعميل. الفرق هيبقى ربح (أو خسارة) ينزل في تارجت البائع والمنفذ بنفس النسب، والعملية هتتقفل.</p>
+   <div class="grid g4"><div><label>رجع كام</label><input id="rfa" inputmode="decimal" placeholder="مثلاً 5000"></div>
+   <div><label>رجع على حساب</label>${pickerHTML("rfacc", en.acc || "", "supplier,cash,bank,custody,partner,company,customer", "")}</div>
+   <div><label>هنرجّع للعميل كام</label><input id="rfc" inputmode="decimal" placeholder="مثلاً 4500"></div>
+   <div><label>اتدفعله من (اختياري)</label>${pickerHTML("rfpay", "", "cash,bank,custody", "سيبها لو لسه مدفعتلوش")}</div></div>
+   <div id="rfsum" class="mut" style="margin:8px 0"></div>
+   <button class="btn" id="rfok" style="background:#1d7a3a">✔ الاسترداد رجع — اقفل العملية</button></div>`; })() : ""}
   <div class="card vcard"><h2 style="margin-top:0">التكاليف</h2>
    ${costRows.length ? `<table><tr><th>البند</th><th>سددنا من / لـ</th><th>المبلغ</th><th>التاريخ</th><th></th></tr>${costRows.map(({ l, i }) => `<tr><td><b>${VPARTS[l.part] || VPARTS.other}</b>${l.note ? `<br><small class="mut">${esc(l.note)}</small>` : ""}</td><td>${esc(accName(l.acc))}</td><td>${N(Math.abs(num(l.amount)), l.part === "refund" ? "pos" : "")} ${l.cur === "SAR" ? "ر" : "ج"}</td><td class="n">${esc(l.date || "")}</td><td>${closed ? "" : `<button class="btn red sm" data-rc="${i}">✕</button>`}</td></tr>`).join("")}</table>` : `<p class="mut">لسه مفيش تكاليف — المتوقع: تأشيرة (موعد + إنجاز) ${fmt(d.base)}${o.barcode ? ` + باركود ${fmt(d.bar)}` : ""}</p>`}
    ${closed ? "" : `<div class="row vadd" style="gap:6px;margin-top:10px;align-items:flex-start"><select id="cp" style="width:auto">${Object.entries(VPARTS).filter(([k]) => k !== "barcode" || o.barcode).map(([k, t]) => `<option value="${k}" ${k === (!has("appt") ? "appt" : !has("enjaz") ? "enjaz" : o.barcode && !has("barcode") ? "barcode" : "other") ? "selected" : ""}>${t}</option>`).join("")}</select>
@@ -2590,6 +2610,27 @@ function viewVisa(id) {
     save(`اتسجلت دفعة ${fmt(a)}`);
   };
   $$("[data-rp]").forEach(b => b.onclick = () => { if (!confirm("تمسح الدفعة دي؟")) return; o.pays.splice(+b.dataset.rp, 1); save("اتمسحت"); });
+  if ($("#rfok")) {
+    const calcR = () => {
+      const back = num($("#rfa").value), toCust = num($("#rfc").value), saleNow = num((o.sales || [])[0]?.amount);
+      const t = JSON.parse(JSON.stringify(o)); t.sales = saleNow ? [{ acc: o.customer, cur: "EGP", amount: r2(saleNow - toCust) }] : []; t.costs = (t.costs || []).concat(back ? [{ part: "refund", acc: "x", cur: "EGP", amount: -back }] : []);
+      const c = calcOp(t); $("#rfsum").innerHTML = `البيع بعد الرد ${fmt(saleNow - toCust)} − التكلفة بعد الاسترداد ${fmt(c.costE)} = <b class="${c.net < 0 ? "neg" : "pos"}">${c.net < 0 ? "خسارة" : "ربح"} ${fmt(Math.abs(c.net))} ج</b>`; return { back, toCust, saleNow };
+    };
+    $$("#rfa,#rfc").forEach(i => i.oninput = calcR); calcR();
+    $("#rfok").onclick = async () => {
+      const { back, toCust, saleNow } = calcR();
+      if (!back && !confirm("مكتبتش مبلغ رجع. تكمل؟")) return;
+      if (toCust > saleNow) return toast("اللي هيرجع للعميل أكبر من سعر البيع");
+      try { await createPending($("#view")); } catch (e) { return toast(e.message); }
+      const racc = pid($("[name=rfacc]")), pay = pid($("[name=rfpay]"));
+      if (back && !racc) return toast("اختار الحساب اللي رجع عليه الاسترداد");
+      if (back) o.costs = (o.costs || []).concat([{ part: "refund", acc: racc, cur: "EGP", amount: -back, note: "استرداد " + VSTAGES[o.vstage], date: today(), by: S.email }]);
+      if (toCust) { o.saleOrig = o.saleOrig || saleNow; o.custRefund = toCust; o.sales = [{ acc: o.customer, cur: "EGP", amount: r2(saleNow - toCust), note: `بعد رد ${fmt(toCust)} للعميل` }]; }
+      if (toCust && pay) o.pays = (o.pays || []).concat([{ from: pay, to: o.customer, cur: "EGP", amount: toCust, date: today(), note: "رد للعميل" }]);
+      o.status = "closed"; o.closedDate = today();
+      save("✅ اتسجل الاسترداد واتقفلت العملية");
+    };
+  }
   if ($("#vclose")) $("#vclose").onclick = () => {
     const c = calcOp(o);
     if (!c.saleE && !confirm("مفيش سعر بيع. تقفلها كده؟")) return;
@@ -2648,7 +2689,7 @@ function viewVisaForm(op) {
   const sum = () => {
     const r = read(), tmp = { ...o, barcode: $("#vbar").checked, sales: r.sale ? [{ acc: "x", cur: "EGP", amount: r.sale }] : [], costs: r.rows.filter(x => x.amt).map(x => ({ part: x.part, acc: "y", cur: x.cur, amount: x.part === "refund" ? -x.amt : x.amt })), saleRate: sarRate(), buyRate: sarRate() };
     const c = calcOp(tmp), has = p => tmp.costs.some(l => l.part === p);
-    const miss = (has("appt") || has("enjaz") ? 0 : d.base) + (tmp.barcode && !has("barcode") ? d.bar : 0);
+    tmp.vstage = $("#vst").value; const miss = visaMiss(tmp);
     const paid = r.pays.reduce((s, p) => s + p.amount, 0);
     $("#vsum").innerHTML = `<div>البيع <b>${fmt(c.saleE)}</b> − التكلفة <b>${fmt(c.costE)}</b>${miss ? ` <small class="mut">(+ متوقع ${fmt(miss)} لسه متسجلش)</small>` : ""} = ${miss ? "ربح متوقع" : "الربح"} <b class="${c.net - miss < 0 ? "neg" : "pos"}">${fmt(r2(c.net - miss))} ج</b> · العميل دفع <b>${fmt(paid)}</b>${c.saleE - paid > 0.01 ? ` · باقي عليه <b class="neg">${fmt(c.saleE - paid)}</b>` : ""}</div>`;
   };
