@@ -2479,7 +2479,7 @@ const VPARTS = { appt: "حجز موعد", enjaz: "إنجاز", barcode: "بار�
 const VSTAGES = { new: "جديدة", booked: "اتحجز الموعد", enjaz: "اتسدد إنجاز", approved: "اتقبلت ✓", rejected: "اترفضت ✗", cancelreq: "اتقدم طلب إلغاء", refunded: "اتلغت والفلوس رجعت" };
 const VREJ = ["rejected", "cancelreq", "refunded", "cancelled"];
 // net profit to show for an operation: open Saudi visas show the expected profit (missing costs at their usual price)
-const netOf = o => o.type === "svisa" && o.status !== "closed" ? r2((o.calc?.net || 0) - visaMiss(o)) : (o.calc?.net || 0);
+const netOf = o => o.type === "svisa" && o.status !== "closed" ? (VREJ.includes(o.vstage) ? 0 : r2((o.calc?.net || 0) - visaMiss(o))) : (o.calc?.net || 0);
 // a Saudi visa includes the barcode unless it was explicitly marked "without barcode"
 const hasBar = o => !o.noBarcode;
 const visaDef = () => ({ base: num(SET().visaCost) || 7400, bar: num(SET().barcodeCost) || 6250 });
@@ -2561,7 +2561,7 @@ function viewVisa(id) {
    <div class="grid g4">
     <div class="stat"><span>البيع</span><b>${N(f.c.saleE)} ج</b></div>
     <div class="stat"><span>التكلفة لحد دلوقتي</span><b class="neg">${N(f.c.costE)} ج</b>${!closed && f.miss ? `<small class="mut">+ متوقع ${fmt(f.miss)} لسه متسجلش</small>` : ""}</div>
-    <div class="stat"><span>${closed ? "الربح" : "الربح المتوقع"}</span><b class="${(closed ? f.c.net : f.exp) < 0 ? "neg" : "pos"}">${N(closed ? f.c.net : f.exp)} ج</b>${!closed ? `<small class="mut">الفعلي لحد دلوقتي ${fmt(f.c.net)}</small>` : ""}</div>
+    ${!closed && VREJ.includes(o.vstage) ? `<div class="stat"><span>الربح</span><b style="color:#a35d00;font-size:18px">بيتحدد بعد الاسترداد</b><small class="mut">التأشيرة ${VSTAGES[o.vstage] || ""} — الربح هيتحسب لما الفلوس ترجع وتحدد هترجّع للعميل كام</small></div>` : `<div class="stat"><span>${closed ? "الربح" : "الربح المتوقع"}</span><b class="${(closed ? f.c.net : f.exp) < 0 ? "neg" : "pos"}">${N(closed ? f.c.net : f.exp)} ج</b>${!closed ? `<small class="mut">الفعلي لحد دلوقتي ${fmt(f.c.net)}</small>` : ""}</div>`}
     <div class="stat"><span>العميل دفع</span><b class="pos">${N(f.paid.EGP)} ج</b>${f.rem.EGP > 0.01 ? `<small class="neg">باقي عليه ${fmt(f.rem.EGP)}</small>` : f.c.saleE ? `<small class="pos">خالص ✓</small>` : ""}</div>
    </div><br>
    <div class="grid g4">
@@ -2697,6 +2697,7 @@ function viewVisaForm(op) {
     const c = calcOp(tmp), has = p => tmp.costs.some(l => l.part === p);
     tmp.vstage = $("#vst").value; const miss = visaMiss(tmp);
     const paid = r.pays.reduce((s, p) => s + p.amount, 0);
+    if (VREJ.includes(tmp.vstage)) { $("#vsum").innerHTML = `<div>التأشيرة ${VSTAGES[tmp.vstage] || ""} — التكلفة المدفوعة <b>${fmt(c.costE)}</b> · الربح بيتحدد بعد الاسترداد · العميل دفع <b>${fmt(paid)}</b></div>`; return; }
     $("#vsum").innerHTML = `<div>البيع <b>${fmt(c.saleE)}</b> − التكلفة <b>${fmt(c.costE)}</b>${miss ? ` <small class="mut">(+ متوقع ${fmt(miss)} لسه متسجلش)</small>` : ""} = ${miss ? "ربح متوقع" : "الربح"} <b class="${c.net - miss < 0 ? "neg" : "pos"}">${fmt(r2(c.net - miss))} ج</b> · العميل دفع <b>${fmt(paid)}</b>${c.saleE - paid > 0.01 ? ` · باقي عليه <b class="neg">${fmt(c.saleE - paid)}</b>` : ""}</div>`;
   };
   F.addEventListener("input", () => { S.dirty = true; sum(); }); F.addEventListener("change", sum);
