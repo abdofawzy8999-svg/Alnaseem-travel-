@@ -1083,7 +1083,7 @@ function viewAcc(id) {
   ${isC ? `<div class="card"><h2>عملياته</h2>${opsTable(myOps)}</div>` : ""}
   <div class="card"><h2>كشف الحساب</h2><p class="mut" style="font-size:13px">موجب = عليه لنا (أو فلوس داخلة للخزينة) · سالب = له عندنا (أو فلوس خارجة)</p>
   ${rows.length ? `<div class="tw"><table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>
-  ${rows.map(r => `<tr ${r.opId ? `class="cl" data-o="${r.opId}"` : ""}><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td><td>${r.cur === "EGP" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${r.cur === "SAR" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد حركات</p>`}</div>`;
+  ${[...rows].reverse().map(r => `<tr ${r.opId ? `class="cl" data-o="${r.opId}"` : ""}><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td><td>${r.cur === "EGP" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${r.cur === "SAR" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد حركات</p>`}</div>`;
   bindRows();
   $("#ed").onclick = () => accountModal(a);
   $("#ps").onclick = () => printStatement(a, rows, { EGP: r2(bE), SAR: r2(bS) }); $("#wst").onclick = () => waStatement(a);
@@ -1692,7 +1692,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") acClose(); }
 let opnQ = "", opnT = "";
 function viewOpen() {
   const B = balances(), mob = document.body.classList.contains("mob") || innerWidth < 700;
-  const rej = S.ops.filter(o => o.type === "svisa" && o.status !== "closed" && VREJ.includes(o.vstage));
+  const rej = S.ops.filter(o => o.type === "svisa" && o.status !== "closed" && VREJ.includes(o.vstage)).sort(byNew);
   $("#view").innerHTML = `<div class="row"><h1>العمليات المفتوحة</h1><span class="sp"></span>${mob ? `<a class="btn g sm" href="#/m">← الإدخال السريع</a>` : ""}</div>
   ${rej.length ? `<div class="card" style="border:2px solid #c0392b"><h2 style="margin-top:0">✗ التأشيرات المرفوضة — متابعة الإلغاء والاسترداد (${rej.length})</h2><p class="mut" style="font-size:13px;margin-top:0">غيّر المرحلة لـ "اتقدم طلب إلغاء" لما تقدّمه، ولـ "اتلغت والفلوس رجعت" لما الفلوس ترجع — ساعتها هيظهر مربع الاسترداد جوه التأشيرة.</p><div class="tw"><table><tr><th>رقم</th><th>الاسم</th><th>الحالة</th><th>من</th><th>التكلفة المدفوعة</th></tr>${rej.map(o => `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td>${esc(o.details?.pax || accName(o.customer))}</td><td>${VSTAGES[o.vstage]}</td><td>${daysSince(o.date)} يوم</td><td>${N(o.calc?.costE)}</td></tr>`).join("")}</table></div></div>` : ""}
   <div class="card row"><input id="oq" style="flex:1;min-width:200px" placeholder="ابحث: اسم العميل، موبايل، رقم القيد، PNR، المسافر، الموظف…" value="${esc(opnQ)}">
@@ -1703,7 +1703,7 @@ function viewOpen() {
     const list = S.ops.filter(o => o.status !== "closed" && (!opnT || o.type === opnT) && (!q || (() => {
       const a = acc(o.customer) || {}; const hay = normAr([o.no, a.name, o.staffName, staffBy(o.staffId)?.name, ...Object.values(o.details || {})].join(" "));
       return hay.includes(q) || (qd.length >= 3 && [a.phone, o.details?.mobile].some(p => String(p || "").replace(/\D/g, "").includes(qd)));
-    })())).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    })())).sort((a, b) => (b.date || "").localeCompare(a.date || "") || byNew(a, b));
     const tot = list.reduce((s, o) => s + (o.calc?.net || 0), 0);
     $("#or").innerHTML = `<p class="mut">${list.length} عملية مفتوحة · ربح متوقع ${fmt(tot)} ج</p>` + (list.length ? (mob
       ? list.map(o => { const ps = payStatus(o, B), d = daysSince(o.date); return `<div class="card ocard" data-o="${o.id}"><div class="row"><b class="n">${esc(o.no)}</b><span class="tag ${d > 7 ? "late" : "open"}">${d} يوم</span><span class="sp"></span>${ps.html}</div>
