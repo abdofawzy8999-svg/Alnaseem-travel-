@@ -1771,7 +1771,7 @@ new MutationObserver(() => $$(".pk input[data-id]:not([data-h])").forEach(i => {
 
 /* ---------- currency exchange with profit (تحويل عملة) ---------- */
 function fxModal() {
-  modal(`<h2>💱 تحويل عملة</h2><p class="mut" style="font-size:13px">مثال: شركة محتاجة 500 ريال → عبدالحليم يحولهم → بنحاسب عبدالحليم بالمصري بسعر الشراء، ونبيع للشركة بالمصري بسعر البيع، والفرق ربح.</p>
+  modal(`<h2>💱 تحويل عملة</h2><p><button type="button" class="btn sm o" id="xcash">💵 صرافة كاش في المحل (اشترينا / بعنا ريال) ←</button></p><p class="mut" style="font-size:13px">مثال: شركة محتاجة 500 ريال → عبدالحليم يحولهم → بنحاسب عبدالحليم بالمصري بسعر الشراء، ونبيع للشركة بالمصري بسعر البيع، والفرق ربح.</p>
   <form id="xf" autocomplete="off"><div class="grid g2">
    <div><label>المبلغ</label><input name="amt" inputmode="decimal" placeholder="500"></div>
    <div><label>العملة المحوّلة</label><select name="cur"><option value="SAR">ريال</option><option value="EGP">جنيه</option></select></div>
@@ -1787,6 +1787,7 @@ function fxModal() {
   </div><div class="msum" id="xs"></div>
   <div class="row"><button type="button" class="btn" id="xsv">حفظ</button><button type="button" class="btn g" id="xcx">إلغاء</button></div></form>`, (m, close) => {
     const f = $("#xf", m), q = n => f.querySelector(`[name=${n}]`); bindPickers(f); $("#xcx", m).onclick = close;
+    $("#xcash", m).onclick = () => { close(); cashFxModal(); };
     const calc = () => {
       const a = num(q("amt").value), b = num(q("buy").value), s = num(q("sell").value), cur = q("cur").value, st = q("settle").value;
       const conv = r => cur === st ? a : st === "EGP" ? a * r : a / r;
@@ -1819,6 +1820,55 @@ function fxModal() {
         S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...o }]);
         toast(`✅ اتحفظ ${o.no} — ربح ${fmt(c.sale - c.cost)} ${CUR[c.st]}`); close(); route(true);
       } catch (e) { toast("لم يتم الحفظ: " + e.message); $("#xsv", m).disabled = false; }
+    };
+  });
+}
+
+/* ---------- cash exchange in the shop (صرافة كاش): customer sells/buys SAR, we keep it valued at the bank rate ---------- */
+function cashFxModal() {
+  const bank0 = num(SET().bankRate) || "";
+  modal(`<h2>💵 صرافة كاش في المحل</h2><p class="mut" style="font-size:13px">مثال: عميل جاب 500 ريال، اديناله بالمصري بسعر 14، وسعر البنك 14.40 → الريال بيدخل الخزنة والجنيه بيخرج منها، والفرق (200 ج) ربح بينزل للموظف.</p>
+  <form id="cf" autocomplete="off"><div class="grid g2">
+   <div style="grid-column:1/-1"><label>العملية</label><select name="dir"><option value="buy">اشترينا ريال من العميل (دخل ريال – خرج جنيه)</option><option value="sell">بعنا ريال للعميل (خرج ريال – دخل جنيه)</option></select></div>
+   <div><label>المبلغ بالريال</label><input name="amt" inputmode="decimal" placeholder="500"></div>
+   <div><label>السعر مع العميل</label><input name="rate" inputmode="decimal" placeholder="14"></div>
+   <div><label>سعر البنك / السوق النهارده</label><input name="bank" inputmode="decimal" placeholder="14.40" value="${bank0}"></div>
+   <div><label>اسم العميل (اختياري)</label><input name="cust"></div>
+   <div><label id="lsar">الريال دخل في</label>${pickerHTML("sarAcc", "", "cash,bank,custody", "الخزنة / العهدة…")}</div>
+   <div><label id="legp">الجنيه خرج من</label>${pickerHTML("egpAcc", "", "cash,bank,custody", "الخزنة / العهدة…")}</div>
+   <div><label>الربح لمين (موظف)</label><select name="staffId">${staffOpts(myStaff()?.id, "— الشركة —")}</select></div>
+   <div><label>التاريخ</label><input type="date" name="date" value="${today()}"></div>
+   <div style="grid-column:1/-1"><label>بيان</label><input name="note"></div>
+  </div><div class="msum" id="cs2"></div>
+  <div class="row"><button type="button" class="btn" id="csv">حفظ</button><button type="button" class="btn g" id="ccx">إلغاء</button></div></form>`, (m, close) => {
+    const f = $("#cf", m), q = n => f.querySelector(`[name=${n}]`); bindPickers(f); $("#ccx", m).onclick = close;
+    const calc = () => {
+      const dir = q("dir").value, a = num(q("amt").value), r = num(q("rate").value), b = num(q("bank").value);
+      const egp = r2(a * r), val = r2(a * b), profit = r2(dir === "buy" ? val - egp : egp - val);
+      $("#lsar", m).textContent = dir === "buy" ? "الريال دخل في" : "الريال خرج من"; $("#legp", m).textContent = dir === "buy" ? "الجنيه خرج من" : "الجنيه دخل في";
+      $("#cs2", m).innerHTML = `<div><span>${dir === "buy" ? "اديناله" : "أخدنا منه"}</span><b>${fmt(egp)} ج</b></div><div><span>قيمة الريال بسعر البنك</span><b>${fmt(val)} ج</b></div><div><span>الربح</span><b class="${profit < 0 ? "neg" : "pos"}">${fmt(profit)} ج</b></div>`;
+      return { dir, a, r, b, egp, val, profit };
+    };
+    f.addEventListener("input", calc); f.addEventListener("change", calc); calc();
+    $("#csv", m).onclick = async () => {
+      const c = calc();
+      if (!c.a || !c.r || !c.b) return toast("اكتب المبلغ والسعر مع العميل وسعر البنك");
+      const sa = pid(q("sarAcc")), ea = pid(q("egpAcc"));
+      if (!sa || !ea) return toast("اختار حساب الريال وحساب الجنيه من القائمة");
+      const d = q("date").value || today(), cust = q("cust").value.trim(), note = q("note").value.trim();
+      const sarLine = { acc: sa, cur: "SAR", amount: c.a, rate: c.b, note: `${fmt(c.a)} ريال × ${c.b} (سعر البنك)` }, egpLine = { acc: ea, cur: "EGP", amount: c.egp, note: `${fmt(c.a)} ريال × ${c.r}${cust ? " – " + cust : ""}` };
+      const o = { type: "fx", date: d, customer: sa, staffId: q("staffId").value, splits: [], status: "closed", closedDate: d, cashFx: c.dir,
+        details: { pax: cust, fxAmount: `${fmt(c.a)} ريال`, buyRate: String(c.dir === "buy" ? c.r : c.b), sellRate: String(c.dir === "buy" ? c.b : c.r), desc: (c.dir === "buy" ? "صرافة: اشترينا ريال" : "صرافة: بعنا ريال") + (note ? " – " + note : "") },
+        saleRate: c.b, buyRate: c.b, sales: [c.dir === "buy" ? sarLine : egpLine], costs: [c.dir === "buy" ? egpLine : sarLine], comms: [], pays: [], note };
+      const k = calcOp(o); $("#csv", m).disabled = true;
+      try {
+        const id = api.newId("ops"); o.no = await api.nextNo("op");
+        o.calc = { saleE: k.saleE, costE: k.costE, profit: k.profit, commT: 0, net: k.net, sale: k.sale, cost: k.cost, comms: [] };
+        stampStaff(o); o.files = []; o.commIds = []; o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email;
+        await api.commit([{ col: "ops", id, data: o }]);
+        S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...o }]);
+        toast(`✅ اتحفظ ${o.no} — ربح ${fmt(k.net)} ج`); close(); route(true);
+      } catch (e) { toast("لم يتم الحفظ: " + e.message); $("#csv", m).disabled = false; }
     };
   });
 }
