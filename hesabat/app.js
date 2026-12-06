@@ -67,7 +67,11 @@ async function firebaseApi() {
       const since = maxU ? maxU - 6e5 : last - 36e5; emit();
       F.onSnapshot(F.query(C, F.where("_u", ">", F.Timestamp.fromMillis(since))), s => { s.docChanges().forEach(ch => { if (ch.type !== "removed") put(ch.doc); }); emit(); }, err(col));
     } else {
-      F.onSnapshot(C, s => { base.clear(); s.docs.forEach(put); emit(); if (!s.metadata.fromCache) try { localStorage.setItem(key, String(Date.now())); } catch (e) { } }, err(col));
+      let marked = false; // includeMetadataChanges: when the server just confirms the cached data, only the metadata changes
+      F.onSnapshot(C, { includeMetadataChanges: true }, s => {
+        if (!s.metadata.fromCache && !marked) { marked = true; try { localStorage.setItem(key, String(Date.now())); } catch (e) { } }
+        if (s.docChanges().length || !base.size) { base.clear(); s.docs.forEach(put); emit(); }
+      }, err(col));
     }
   };
   return {
