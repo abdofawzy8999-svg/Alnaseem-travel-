@@ -48,8 +48,28 @@ async function firebaseApi() {
   if (CFG.recaptchaKey) try { AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { }
   const auth = A.getAuth(app);
   let db;
-  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager(), cacheSizeBytes: F.CACHE_SIZE_UNLIMITED }) }); }
   catch (e) { db = F.initializeFirestore(app, { localCache: F.memoryLocalCache() }); }
+  // incremental sync: the big collections are read in full once every few days per device; in between the app
+  // starts from the local cache and only asks the server for documents changed since then (_u = server time of the
+  // last write). Deletes in these collections are tombstones {_del:true} so other devices learn about them.
+  const SYNC = new Set(["accounts", "ops", "transfers", "closings", "staff"]);
+  const unpack = d => { const x = d.data({ serverTimestamps: "estimate" }) || {}; const u = x._u?.toMillis?.() || 0; delete x._u; return [{ id: d.id, ...x }, u]; };
+  const live = (col, docs) => docs.map(d => unpack(d)[0]).filter(o => !(SYNC.has(col) && o._del));
+  const err = col => e => toast("خطأ صلاحيات: " + col + (/quota|resource/i.test(e?.code + e?.message) ? " (الحصة اليومية خلصت)" : ""));
+  const watchSync = async (col, cb) => {
+    const C = F.collection(db, col), key = "hsync_" + col, base = new Map(); let last = 0, maxU = 0, inc = false;
+    try { last = +localStorage.getItem(key) || 0; } catch (e) { }
+    const put = d => { const [o, u] = unpack(d); base.set(d.id, o); if (u > maxU) maxU = u; };
+    const emit = () => cb([...base.values()].filter(o => !o._del));
+    if (last && Date.now() - last < 3 * 864e5) { try { const s = await F.getDocsFromCache(C); s.docs.forEach(put); inc = s.size > 0; } catch (e) { } }
+    if (inc) {
+      const since = maxU ? maxU - 6e5 : last - 36e5; emit();
+      F.onSnapshot(F.query(C, F.where("_u", ">", F.Timestamp.fromMillis(since))), s => { s.docChanges().forEach(ch => { if (ch.type !== "removed") put(ch.doc); }); emit(); }, err(col));
+    } else {
+      F.onSnapshot(C, s => { base.clear(); s.docs.forEach(put); emit(); if (!s.metadata.fromCache) try { localStorage.setItem(key, String(Date.now())); } catch (e) { } }, err(col));
+    }
+  };
   return {
     onAuth: cb => A.onAuthStateChanged(auth, cb),
     login: async () => {
@@ -57,15 +77,19 @@ async function firebaseApi() {
       try { await A.signInWithPopup(auth, p); } catch (e) { if (/popup/.test(e.code || "")) await A.signInWithRedirect(auth, p); else throw e; }
     },
     logout: () => A.signOut(auth),
-    watch: (col, cb) => F.onSnapshot(F.collection(db, col), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => toast("خطأ صلاحيات: " + col)),
+    watch: (col, cb) => SYNC.has(col) ? watchSync(col, cb) : F.onSnapshot(F.collection(db, col), s => cb(live(col, s.docs)), err(col)),
     newId: col => F.doc(F.collection(db, col)).id,
-    list: async col => (await F.getDocs(F.collection(db, col))).docs.map(d => ({ id: d.id, ...d.data() })),
-    query: async (col, field, val, op = "==") => (await F.getDocs(F.query(F.collection(db, col), F.where(field, op, val)))).docs.map(d => ({ id: d.id, ...d.data() })),
-    get: async (col, id) => { const s = await F.getDoc(F.doc(db, col, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
+    list: async col => live(col, (await F.getDocs(F.collection(db, col))).docs),
+    query: async (col, field, val, op = "==") => live(col, (await F.getDocs(F.query(F.collection(db, col), F.where(field, op, val)))).docs),
+    get: async (col, id) => { const s = await F.getDoc(F.doc(db, col, id)); return s.exists() ? live(col, [s])[0] || null : null; },
     commit: async list => {
       for (let i = 0; i < list.length; i += 400) {
         const b = F.writeBatch(db);
-        for (const o of list.slice(i, i + 400)) { const r = F.doc(db, o.col, o.id); o.del ? b.delete(r) : b.set(r, clean(o.data), { merge: !!o.merge }); }
+        for (const o of list.slice(i, i + 400)) {
+          const r = F.doc(db, o.col, o.id), sy = SYNC.has(o.col);
+          if (o.del) sy ? b.set(r, { _del: true, _u: F.serverTimestamp() }) : b.delete(r);
+          else b.set(r, sy ? { ...clean(o.data), _u: F.serverTimestamp() } : clean(o.data), { merge: !!o.merge });
+        }
         await b.commit();
       }
     },
