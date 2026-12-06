@@ -13,7 +13,7 @@ const db = new Firestore({ projectId });
 const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/firebase.messaging"] });
 const client = await auth.getClient();
 const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
-const all = async c => (await db.collection(c).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+const all = async c => (await db.collection(c).get()).docs.map(d => { const { _u, ...x } = d.data(); return { id: d.id, ...x }; }).filter(x => !x._del); // _del = deleted (tombstone)
 
 const data = {};
 for (const c of BACKUP_COLS) data[c] = await all(c);
