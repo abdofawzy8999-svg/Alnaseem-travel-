@@ -248,7 +248,7 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["wa", "📥 من الواتساب"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
   $("#mnu").onclick = e => { e.stopPropagation(); $("#hdr").classList.toggle("open"); };
@@ -293,6 +293,7 @@ function route() {
   else if (p === "close") viewClose();
   else if (p === "users") viewUsers();
   else if (p === "daily") viewDaily();
+  else if (p === "wa") viewWa();
   else if (p === "log") { if (!arguments[0]) LOGS = null; viewLog(); }
   else if (p === "backup") { if (!arguments[0]) viewBackups(); }
   else viewHome();
@@ -602,6 +603,7 @@ function viewOpForm(op) {
   if (!op && S.draft) { op = S.draft; S.draft = null; }
   op = op ? structuredClone(op) : { type: "ticket", date: today(), status: "open", details: {}, sales: [{ cur: "EGP" }], costs: [{ cur: "EGP" }], comms: [], pays: [], files: [] };
   const newFiles = op.preFiles ? [...op.preFiles] : []; let removed = []; delete op.preFiles;
+  const waId = op.waId; delete op.waId;
   let closedChk = op.status === "closed" || !!op.aiClosed; delete op.aiClosed;
   const v = $("#view");
   v.innerHTML = `<div id="dls">${datalists()}</div>
@@ -737,7 +739,7 @@ function viewOpForm(op) {
       delete o.id;
       W.unshift({ col: "ops", id, data: o });
       await api.commit(W);
-      S.dirty = false; toast(`تم حفظ العملية ${o.no}`);
+      S.dirty = false; toast(`تم حفظ العملية ${o.no}`); if (waId) waDone(waId);
       const saved = { id, ...o }; S.ops = S.ops.filter(x => x.id !== id).concat([saved]);
       location.hash = "#/op/" + id;
       if (print) setTimeout(() => printOpReceipt(saved), 300);
@@ -1189,7 +1191,7 @@ Return one of:
  "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0,"toCur":"","toAmount":0,"xRate":0}],
  "closed":false,"employee":"<staff member responsible if mentioned>","splits":[{"employee":"","mode":"profit|fixed","value":0}],"note":"","unclear":"<Arabic note about anything missing or guessed, empty if none>"}
 or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"xRate":0,"note":"","unclear":""}
-Rules: "بعنا/سعر البيع" = sales; "اشترينا/التكلفة/من المورد" = costs; "دفع/حوّل/استلمنا منه" by the customer = pays from customer to the named treasury (default the first cash account in the list). Rate words: "بسعر/المعامل" for SAR: sale rate vs purchase rate; if only one rate is given use it for both. "ليه X%" = commission mode profit unless "من البيع". "closed" is true ONLY if the message says the service is finished/delivered (خلصت، اتسلمت، طلعت، اتقفلت، سافر) — being paid alone does NOT mean closed. Omit empty fields and empty arrays.
+${aiRulesTxt()}Rules: "بعنا/سعر البيع" = sales; "اشترينا/التكلفة/من المورد" = costs; "دفع/حوّل/استلمنا منه" by the customer = pays from customer to the named treasury (default the first cash account in the list). Rate words: "بسعر/المعامل" for SAR: sale rate vs purchase rate; if only one rate is given use it for both. "ليه X%" = commission mode profit unless "من البيع". "closed" is true ONLY if the message says the service is finished/delivered (خلصت، اتسلمت، طلعت، اتقفلت، سافر) — being paid alone does NOT mean closed. Omit empty fields and empty arrays.
 Message:
 ${text || "(see image)"}`;
 }
@@ -1198,7 +1200,7 @@ function applyAI(j, att = []) {
   const cur = c => c === "SAR" ? "SAR" : "EGP";
   if (j.kind === "transfer") {
     const t = { from: ref(j.from), to: ref(j.to), amount: num(j.amount), cur: cur(j.cur), toCur: j.toCur && j.toCur !== j.cur ? cur(j.toCur) : "", toAmount: num(j.toAmount), xRate: num(j.xRate), date: j.date || today(), note: j.note || "" };
-    t.preFiles = att; transferModal(t); if (j.unclear) toast(j.unclear); return;
+    t.preFiles = att; if (j.waId) t.waId = j.waId; transferModal(t); if (j.unclear) toast(j.unclear); return;
   }
   const custName = j.customer?.name || j.details?.pax || "", custId = ref(custName, j.customer?.phone || j.details?.mobile);
   const det = {}; Object.entries(j.details || {}).forEach(([k, v]) => { if (v) det[k] = String(v); });
@@ -1212,12 +1214,92 @@ function applyAI(j, att = []) {
     costs: (j.costs || []).map(l => ({ acc: ref(l.account), cur: cur(l.cur), amount: num(l.amount), note: l.note || "" })),
     comms: (j.comms || []).map(l => ({ acc: ref(l.account), mode: MODES[l.mode] ? l.mode : "profit", value: num(l.value), cur: cur(l.cur) })),
     pays: (j.pays || []).map(p => ({ from: ref(p.from) || custId, to: ref(p.to), cur: cur(p.cur), amount: num(p.amount), toCur: p.toCur && p.toCur !== p.cur ? cur(p.toCur) : "", toAmount: num(p.toAmount), xRate: num(p.xRate) })),
-    files: [], note: j.note || "", aiNote: j.unclear || true, aiClosed: !!j.closed, preFiles: att
+    files: [], note: j.note || "", aiNote: j.unclear || true, aiClosed: !!j.closed, preFiles: att, waId: j.waId || ""
   };
   if (!S.draft.sales.length) S.draft.sales = [{ acc: custId, cur: "EGP" }];
   if (!S.draft.costs.length) S.draft.costs = [{ cur: "EGP" }];
   S.dirty = false;
   if (location.hash === "#/op/new") route(); else location.hash = "#/op/new";
+}
+
+/* ====================================================================================
+   📥 إدخالات من جروب الواتساب: paste the chat → AI turns it into draft operations/transfers →
+   the accountant reviews each one in the normal form and saves. Corrections become standing rules
+   (accMeta/aiRules) that are added to every AI prompt, so it keeps learning the office's way of writing.
+   ==================================================================================== */
+const WAQ = () => S.meta?.waQueue?.items || [];
+const aiRulesTxt = () => { const r = (S.meta?.aiRules?.text || "").trim(); return r ? `Office rules learned from the accountant's corrections (follow them strictly):\n${r}\n` : ""; };
+const hashStr = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+async function waSave(items, seen) {
+  const d = { items: items.slice(-300) }; if (seen) d.seen = seen.slice(-4000); else d.seen = S.meta?.waQueue?.seen || [];
+  await api.commit([{ col: "accMeta", id: "waQueue", data: d }]);
+  S.meta = { ...S.meta, waQueue: { id: "waQueue", ...d } };
+}
+function waDone(id) { waSave(WAQ().filter(x => x.id !== id)).catch(() => { }); }
+// split a pasted WhatsApp chat into messages (supports "[6/12/26, 10:15:32 AM] Name: text" and "6/12/26, 10:15 - Name: text")
+function waSplit(txt) {
+  const L = txt.replace(/\r/g, "").replace(/[\u200e\u200f\u202a-\u202e]/g, "").split("\n"), M = [];
+  const head = /^\[?(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}),?\s+([\d:]+\s*(?:[AaPp][Mm]|ص|م)?)\]?\s*(?:-\s*)?([^:]{1,40}):\s?(.*)$/;
+  for (const l of L) { const m = l.match(head); if (m) M.push({ date: m[1], time: m[2], sender: m[3].trim(), text: m[4] }); else if (M.length) M[M.length - 1].text += "\n" + l; else if (l.trim()) M.push({ date: "", time: "", sender: "", text: l }); }
+  return M.filter(m => m.text.trim() && !/^(<.*(omitted|محذوف|attached|مرفق).*>|.*تم حذف هذه الرسالة.*|This message was deleted)$/i.test(m.text.trim()));
+}
+function waPrompt(chunk) {
+  return aiPrompt(chunk).replace("Return one of:", `The message below is a PASTED WHATSAPP GROUP CHAT where the agency's staff report their work (each line: [date time] sender: text).
+Extract EVERY financial entry: new operations (tickets, visas, hotels, Umrah, other services sold), customer payments, transfers between accounts/treasuries, supplier payments, expenses.
+Ignore greetings, questions, jokes, and anything that is not an entry. If a later message adds details to an operation reported earlier in this chat (its cost, a payment, the PNR), merge them into ONE item.
+If a payment refers to an operation not in this chat (e.g. «محمد علي دفع 3000 كاش»), return it as a transfer from that customer to the treasury.
+"employee" defaults to the sender when the sender is a staff member. "date" = the message date (YYYY-MM-DD, the chat may use D/M/YY).
+Return ONLY {"items":[ ... ]} where each item is one of the objects below PLUS "src" (the original message text it came from, short), "sender" and "time". If nothing financial: {"items":[]}.
+Each item is one of:`);
+}
+function waSummary(j) {
+  if (j.kind === "transfer") return `💸 تحويل ${fmt(num(j.amount))} ${CUR[j.cur] || "ج"}: ${esc(j.from || "؟")} ← ${esc(j.to || "؟")}`;
+  const sum = (L, c) => (L || []).filter(l => (l.cur || "EGP") === c).reduce((a, l) => a + num(l.amount), 0);
+  const money = L => ["EGP", "SAR"].map(c => sum(L, c) ? `${fmt(sum(L, c))} ${c === "SAR" ? "ر" : "ج"}` : "").filter(Boolean).join(" + ") || "—";
+  const pay = (j.pays || []).reduce((a, p) => a + num(p.amount), 0);
+  return `🧾 ${TYPES[j.type] || "عملية"} — <b>${esc(j.customer?.name || j.details?.pax || "؟")}</b> · بيع ${money(j.sales)} · تكلفة ${money(j.costs)}${pay ? ` · دفع ${fmt(pay)}` : ""}${j.closed ? " · ✓ مقفولة" : ""}`;
+}
+function viewWa() {
+  const Q = WAQ();
+  $("#view").innerHTML = `<div class="row"><h1>📥 إدخالات من الواتساب</h1></div>
+  <div class="card"><p class="mut" style="font-size:13px;margin-top:0">من جروب الموظفين: حدّد الرسايل وانسخها (أو ⋮ ← More ← Export chat ← Without media وافتح الملف وانسخه) والصقها هنا. الرسايل اللي اتقرت قبل كده بتتشال لوحدها، فتقدر تلصق الشات كله كل مرة.</p>
+   <textarea id="wt" rows="7" placeholder="الصق رسايل الجروب هنا…"></textarea><br><br>
+   <div class="row"><button class="btn" id="wgo">✨ طلّع العمليات</button><span id="ws" class="mut"></span></div></div>
+  <div class="card"><h2>مستني المراجعة (${Q.length})</h2>${Q.length ? `<p class="mut" style="font-size:13px;margin-top:0">"راجع واحفظ" بيفتح الفورم متعبي — راجعه وصلّح أي حاجة واحفظ، والبند بيختفي من هنا لوحده.</p>` + Q.map(x => `<div class="card" style="margin:8px 0;padding:10px"><div>${waSummary(x.j)}</div>
+     <div class="mut" style="font-size:12px;margin:4px 0">${esc(x.sender || "")} ${esc(x.time || "")} — «${esc(String(x.src || "").slice(0, 220))}»</div>${x.j.unclear ? `<div class="warn" style="font-size:13px">⚠️ ${esc(x.j.unclear)}</div>` : ""}
+     <div class="row"><button class="btn sm" data-go="${x.id}">✏️ راجع واحفظ</button><button class="btn sm g" data-fix="${x.id}">❌ غلط؟ علّمه</button><button class="btn sm red" data-del="${x.id}">تجاهل</button></div></div>`).join("") : `<p class="mut">مفيش حاجة مستنية.</p>`}</div>
+  <div class="card"><h2>🧠 اللي الـ AI اتعلمه</h2><p class="mut" style="font-size:13px;margin-top:0">قواعد بيمشي عليها في كل إدخال (من هنا ومن الإدخال بالكلام). كل "علّمه" بتتضاف هنا، وتقدر تعدلها. مثال: «كلمة "كاش" يعني خزنة المحل» · «"ند" = ندى» · «الباركود بيتدفع لـ يوسف للسياحة».</p>
+   <textarea id="wr" rows="5">${esc(S.meta?.aiRules?.text || "")}</textarea><br><br><button class="btn g" id="wrs">حفظ القواعد</button></div>`;
+  $("#wrs").onclick = async () => { try { await api.commit([{ col: "accMeta", id: "aiRules", data: { text: $("#wr").value.trim(), at: Date.now(), by: S.email } }]); toast("✅ اتحفظت"); } catch (e) { toast(e.message); } };
+  $$("[data-go]").forEach(b => b.onclick = () => { const x = WAQ().find(i => i.id === b.dataset.go); if (x) applyAI({ ...x.j, waId: x.id }); });
+  $$("[data-del]").forEach(b => b.onclick = async () => { if (!confirm("تتجاهل البند ده؟")) return; await waSave(WAQ().filter(i => i.id !== b.dataset.del)); viewWa(); });
+  $$("[data-fix]").forEach(b => b.onclick = async () => {
+    const x = WAQ().find(i => i.id === b.dataset.fix); if (!x) return;
+    const n = prompt("إيه الغلط؟ اكتب القاعدة الصح عشان الـ AI يمشي عليها بعد كده (مثال: «تحويل لأشرف يعني لعهدة أشرف مش لحسابه»):"); if (!n || !n.trim()) return;
+    const t = ((S.meta?.aiRules?.text || "").trim() + `\n- ${n.trim()}`).trim();
+    try { await api.commit([{ col: "accMeta", id: "aiRules", data: { text: t, at: Date.now(), by: S.email } }]); S.meta = { ...S.meta, aiRules: { id: "aiRules", text: t } }; toast("✅ اتعلّمها — دوس \"راجع واحفظ\" وصلّح البند ده بإيدك"); viewWa(); } catch (e) { toast(e.message); }
+  });
+  $("#wgo").onclick = async () => {
+    const txt = $("#wt").value.trim(); if (!txt) return toast("الصق الرسايل الأول");
+    const seen = new Set(S.meta?.waQueue?.seen || []), msgs = waSplit(txt).map(m => ({ ...m, h: hashStr(m.sender + "|" + m.date + "|" + m.time + "|" + m.text.trim()) }));
+    const fresh = msgs.filter(m => !seen.has(m.h));
+    if (!fresh.length) return toast("كل الرسايل دي اتقرت قبل كده");
+    const chunks = []; let cur = "";
+    for (const m of fresh) { const line = m.sender ? `[${m.date} ${m.time}] ${m.sender}: ${m.text}` : m.text; if (cur.length + line.length > 12000 && cur) { chunks.push(cur); cur = ""; } cur += line + "\n"; }
+    if (cur) chunks.push(cur);
+    $("#wgo").disabled = true; const got = [];
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        $("#ws").textContent = `⏳ بيقرا ${fresh.length} رسالة… ${chunks.length > 1 ? `(${i + 1}/${chunks.length})` : ""}`;
+        const raw = await api.ai([{ text: waPrompt(chunks[i]) }]);
+        const j = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim());
+        (Array.isArray(j) ? j : j.items || []).forEach(it => { if (it && (it.kind === "op" || it.kind === "transfer")) got.push({ id: api.newId("accMeta"), j: it, src: it.src || "", sender: it.sender || "", time: it.time || "", at: Date.now(), by: S.email }); });
+      }
+      fresh.forEach(m => seen.add(m.h));
+      await waSave(WAQ().concat(got), [...seen]);
+      $("#wt").value = ""; toast(got.length ? `✅ طلع ${got.length} بند للمراجعة` : "مفيش عمليات في الرسايل دي"); viewWa();
+    } catch (e) { $("#ws").textContent = "❌ " + (e.message || "فشل"); $("#wgo").disabled = false; }
+  };
 }
 
 /* ---------- transfers ---------- */
@@ -1252,7 +1334,7 @@ function transferModal(t = {}) {
         const add = [...(t.preFiles || [])]; for (const fl of f.img.files) add.push({ name: fl.name, data: await compress(fl) });
         for (const x of add) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: x.data, name: x.name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: x.name }); }
         delete t.preFiles; d.createdAt = t.createdAt || Date.now(); d.by = S.email;
-        W.unshift({ col: "transfers", id, data: d }); await api.commit(W);
+        W.unshift({ col: "transfers", id, data: d }); await api.commit(W); if (t.waId) waDone(t.waId);
         toast("تم حفظ التحويل " + d.no); close(); if (print) printTransfer({ id, ...d });
       } catch (e) { toast("لم يتم الحفظ: " + e.message); }
     };
