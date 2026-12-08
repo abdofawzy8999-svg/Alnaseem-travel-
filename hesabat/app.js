@@ -1377,18 +1377,23 @@ function reconRun() {
   // an account carried over from the old app starts with one opening balance: compare their running balance on
   // that day with it, and only match the movements after it one by one
   const cut = opn && a.createdAt ? new Date(a.createdAt + 2 * 3600e3).toISOString().slice(0, 10) : "";
-  let pre = null, tRows = theirs;
-  if (cut && dates[0] && dates[0] < cut) {
-    const tPre = theirs.filter(r => r.date < cut), tBal = r2(r2(num(R.j.opening) * sign) + tPre.reduce((s, r) => s + r.amt, 0));
-    const oBal = r2(opn + all.filter(e => e.date < cut).reduce((s, e) => s + e.amt, 0));
-    pre = { cut, tBal, oBal, n: tPre.length }; tRows = theirs.filter(r => r.date >= cut);
-  }
-  const from2 = pre ? pre.cut : from;
-  const before = pre ? pre.oBal : r2(opn + all.filter(e => e.date < from).reduce((s, e) => s + e.amt, 0));
+  const usePre = cut && dates[0] && dates[0] < cut;
+  const from2 = usePre ? cut : from, back20 = usePre ? back(cut) : "";
+  const before = usePre ? r2(opn + all.filter(e => e.date < cut).reduce((s, e) => s + e.amt, 0)) : r2(opn + all.filter(e => e.date < from).reduce((s, e) => s + e.amt, 0));
   const ours = all.filter(e => e.date >= from2 && e.date <= to);
+  // rows a little before the cut may still be the same thing we booked after it (or have no clear date)
+  const tRows = usePre ? theirs.filter(r => r.date >= back20) : theirs;
   const res = reconMatch(ours, tRows);
+  let pre = null;
+  if (usePre) {
+    const un = new Set(res.onlyT.map(r => r.i));
+    const tPre = theirs.filter(r => r.date < cut && (r.date < back20 || un.has(r.i)));
+    res.onlyT = res.onlyT.filter(r => r.date >= cut);
+    const tBal = r2(r2(num(R.j.opening) * sign) + tPre.reduce((s, r) => s + r.amt, 0));
+    pre = { cut, tBal, oBal: before, n: tPre.length };
+  }
   const oClose = r2(before + ours.reduce((s, e) => s + e.amt, 0)), tOpen = r2(num(R.j.opening) * sign), tClose = r2(num(R.j.closing) * sign) || r2(tOpen + theirs.reduce((s, e) => s + e.amt, 0));
-  RECON.res = { ...res, from, to, tFrom: dates[0] || from, before, oClose, tOpen: pre ? pre.tBal : tOpen, tClose, nO: ours.length, nT: tRows.length, pre };
+  RECON.res = { ...res, from, to, tFrom: dates[0] || from, before, oClose, tOpen: pre ? pre.tBal : tOpen, tClose, nO: ours.length, nT: tRows.length - (pre ? theirs.filter(r => r.date < pre.cut && r.date >= back20 && !res.pairs.concat(res.combos).some(p => p.t.some(x => x.i === r.i))).length : 0), pre };
 }
 function reconText() {
   const R = RECON, r = R.res, a = acc(R.accId), c = R.cur === "SAR" ? "ريال" : "جنيه", f = x => fmt(Math.abs(x));
