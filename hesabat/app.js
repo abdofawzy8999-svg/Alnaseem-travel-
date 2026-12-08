@@ -248,7 +248,7 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["wa", "📥 من الواتساب"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["wa", "📥 من الواتساب"], ["recon", "🔍 مطابقة كشف"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
     : S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]];
   $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join("");
   $("#mnu").onclick = e => { e.stopPropagation(); $("#hdr").classList.toggle("open"); };
@@ -294,6 +294,7 @@ function route() {
   else if (p === "users") viewUsers();
   else if (p === "daily") viewDaily();
   else if (p === "wa") viewWa();
+  else if (p === "recon") viewRecon(id);
   else if (p === "log") { if (!arguments[0]) LOGS = null; viewLog(); }
   else if (p === "backup") { if (!arguments[0]) viewBackups(); }
   else viewHome();
@@ -1102,7 +1103,7 @@ function viewAcc(id) {
   const isC = a.kind === "customer" || a.kind === "company" || a.kind === "supplier";
   const spent = myOps.reduce((s, o) => (s.EGP += o.calc?.cost?.EGP || 0, s.SAR += o.calc?.cost?.SAR || 0, s), { EGP: 0, SAR: 0 });
   $("#view").innerHTML = `<div class="row"><h1>${esc(a.name)}</h1><span class="tag open">${KINDS[a.kind]}</span><span class="n mut">${esc(a.phone || "")}</span><span class="sp"></span>
-   <button class="btn g" id="ed">تعديل</button><button class="btn" id="nt">تحويل</button><button class="btn g" id="ne">📝 قيد عليه/له</button>${isC ? `<a class="btn o" href="#/op/new" id="no">+ عملية لهذا العميل</a>` : ""}<button class="btn g" id="ps">طباعة كشف حساب</button><button class="btn" id="wst" style="background:#25d366">📤 كشف واتساب</button></div>
+   <button class="btn g" id="ed">تعديل</button><button class="btn" id="nt">تحويل</button><button class="btn g" id="ne">📝 قيد عليه/له</button>${isC ? `<a class="btn o" href="#/op/new" id="no">+ عملية لهذا العميل</a>` : ""}<a class="btn g" href="#/recon/${a.id}">🔍 مطابقة كشف</a><button class="btn g" id="ps">طباعة كشف حساب</button><button class="btn" id="wst" style="background:#25d366">📤 كشف واتساب</button></div>
   <div class="grid g4">
    <div class="stat"><span>الرصيد جنيه</span><b>${balTxt(r2(bE), a.kind)}</b></div><div class="stat"><span>الرصيد ريال</span><b>${balTxt(r2(bS), a.kind)}</b></div>
    ${isC ? `<div class="stat"><span>إجمالي عملياته (بيع)</span><b>${N(sum("EGP", e => e.kind === "sale"))} ج ${sum("SAR", e => e.kind === "sale") ? " / " + fmt(sum("SAR", e => e.kind === "sale")) + " ر" : ""}</b></div>
@@ -1300,6 +1301,136 @@ function viewWa() {
       $("#wt").value = ""; toast(got.length ? `✅ طلع ${got.length} بند للمراجعة` : "مفيش عمليات في الرسايل دي"); viewWa();
     } catch (e) { $("#ws").textContent = "❌ " + (e.message || "فشل"); $("#wgo").disabled = false; }
   };
+}
+
+/* ====================================================================================
+   🔍 مطابقة كشف حساب: upload the other side's statement (PDF / photo / Excel / CSV) → AI reads its rows →
+   they are matched against our ledger for that account → report: what matches, what is only on one side,
+   amount differences, and how they explain the difference in the final balance.
+   Amounts are always from OUR side: + = عليه (he owes us more), − = له (we owe him more).
+   ==================================================================================== */
+let RECON = null;
+function reconPrompt(a, cur, csv) {
+  return `You read an ACCOUNT STATEMENT (كشف حساب) for an Egyptian travel agency accounting system. Today is ${today()}.
+WE are the agency "النسيم - إبتاح ترافيل" (owner عبدالرحمن فوزي, staff ${(S.staff || []).map(x => x.name).join("، ")}). The other party of this account is "${a.name}".
+The statement may be ISSUED BY THE OTHER PARTY about us (e.g. titled "كشف حساب السيد عبد الرحمن فوزي") or ISSUED BY US / our old app about them (e.g. titled "كشف حساب ${a.name}").
+Return every movement row converted to OUR point of view: "amount" > 0 means the other party owes us MORE after this row (we paid them, they received money for us, they bought from us, a refund/credit they owe us); "amount" < 0 means we owe them MORE (they sold/issued something to us, they paid us or paid on our behalf).
+How to convert: if issued by the other party, THEIR debit/مدين/عليه toward us = we owe them = negative, THEIR credit/دائن/له = positive. If issued by us, عليه = positive, له = negative. Use the running balance column to check every sign: consecutive balances must change by exactly the row amount.
+Opening-balance rows (رصيد أول المدة / رصيد سابق) go to "opening", not to rows. Rows with no amount are skipped. Keep the reference numbers (بوكست، إيصال، PNR) in "ref" and the description in "desc" (short Arabic). Dates as YYYY-MM-DD (input may be DD/MM/YYYY).
+Only rows in currency ${cur} (${CUR[cur]}); if the statement converts riyals to pounds, use the pound amount.
+Return ONLY JSON: {"issuer":"them|us","opening":0,"closing":0,"rows":[{"date":"YYYY-MM-DD","desc":"","ref":"","amount":0}]}
+"opening" and "closing" are balances from OUR point of view (positive = they owe us). If the statement shows no closing balance, compute it.
+${csv ? "Statement (spreadsheet as CSV):\n" + csv : ""}`;
+}
+async function reconRead(file, a, cur) {
+  let parts;
+  if (/\.(xlsx|xls|ods)$/i.test(file.name)) {
+    if (!self.XLSX) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = ok; s.onerror = () => no(new Error("تعذر تحميل قارئ الإكسل")); document.head.appendChild(s); });
+    const wb = XLSX.read(await file.arrayBuffer()); const csv = wb.SheetNames.map(n => XLSX.utils.sheet_to_csv(wb.Sheets[n])).join("\n").slice(0, 60000);
+    parts = [{ text: reconPrompt(a, cur, csv) }];
+  } else if (/\.(csv|txt)$/i.test(file.name)) parts = [{ text: reconPrompt(a, cur, (await file.text()).slice(0, 60000)) }];
+  else {
+    let d;
+    if (file.type === "application/pdf") { if (file.size > 6e6) throw new Error("الملف أكبر من 6MB"); d = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); }); }
+    else d = await compress(file, 2200);
+    parts = [{ text: reconPrompt(a, cur, "") }, { inlineData: { mimeType: d.slice(5, d.indexOf(";")), data: d.split(",")[1] } }];
+  }
+  const raw = await api.ai(parts);
+  const j = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim());
+  j.rows = (j.rows || []).map((r, i) => ({ i, date: String(r.date || "").slice(0, 10), desc: String(r.desc || ""), ref: String(r.ref || ""), amt: r2(num(r.amount)) })).filter(r => r.amt);
+  return j;
+}
+const dDiff = (a, b) => Math.abs((Date.parse(a) || 0) - (Date.parse(b) || 0)) / 864e5;
+function reconMatch(ours, theirs, win = 20) {
+  const O = ours.map(x => ({ ...x, m: null })), T = theirs.map(x => ({ ...x, m: null })), pairs = [], combos = [], diffs = [];
+  // 1) same amount, closest date
+  for (const t of T) { const c = O.filter(o => !o.m && Math.abs(o.amt - t.amt) < 0.01 && dDiff(o.date, t.date) <= win).sort((a, b) => dDiff(a.date, t.date) - dDiff(b.date, t.date))[0]; if (c) { c.m = t.m = "ok"; pairs.push({ o: [c], t: [t] }); } }
+  // 2) two-to-one either way (e.g. we recorded 15,500 + 15,500, they recorded 31,000)
+  const two = (A, B, side) => { for (const b of B.filter(x => !x.m)) { const L = A.filter(x => !x.m && Math.sign(x.amt) === Math.sign(b.amt) && dDiff(x.date, b.date) <= win); let done = false;
+    for (let i = 0; i < L.length && !done; i++) for (let k = i + 1; k < L.length && !done; k++) if (Math.abs(L[i].amt + L[k].amt - b.amt) < 0.01) { L[i].m = L[k].m = b.m = "ok"; combos.push(side === "o" ? { o: [L[i], L[k]], t: [b] } : { o: [b], t: [L[i], L[k]] }); done = true; } } };
+  two(O, T, "o"); two(T, O, "t");
+  // 3) same sign, close date and close amount → amount differs
+  for (const t of T.filter(x => !x.m)) { const c = O.filter(o => !o.m && Math.sign(o.amt) === Math.sign(t.amt) && dDiff(o.date, t.date) <= 5 && Math.abs(o.amt - t.amt) <= Math.max(500, Math.abs(t.amt) * 0.05)).sort((a, b) => Math.abs(a.amt - t.amt) - Math.abs(b.amt - t.amt))[0]; if (c) { c.m = t.m = "diff"; diffs.push({ o: c, t, d: r2(t.amt - c.amt) }); } }
+  return { pairs, combos, diffs, onlyO: O.filter(x => !x.m), onlyT: T.filter(x => !x.m) };
+}
+function reconRun() {
+  const R = RECON, a = acc(R.accId); if (!a || !R.j) return;
+  const opn = { EGP: num(a.openEGP), SAR: num(a.openSAR) }[R.cur] || 0;
+  const all = entries().filter(e => e.acc === a.id && e.cur === R.cur).map((e, i) => ({ i, date: e.date || "", ref: e.ref || "", desc: e.text || "", amt: r2(e.amt), opId: e.opId, trId: e.trId })).sort((x, y) => x.date.localeCompare(y.date));
+  const sign = R.flip ? -1 : 1, theirs = R.j.rows.map(r => ({ ...r, amt: r2(r.amt * sign) }));
+  // our side starts a little before their first row: the same payment is often booked a few days apart
+  const dates = theirs.map(r => r.date).filter(Boolean).sort(), back = d => d ? new Date(Date.parse(d) - 20 * 864e5).toISOString().slice(0, 10) : "";
+  const from = R.from || back(dates[0]), to = R.to || dates[dates.length - 1] || today();
+  const before = r2(opn + all.filter(e => e.date < from).reduce((s, e) => s + e.amt, 0));
+  const ours = all.filter(e => e.date >= from && e.date <= to);
+  const res = reconMatch(ours, theirs);
+  const oClose = r2(before + ours.reduce((s, e) => s + e.amt, 0)), tOpen = r2(num(R.j.opening) * sign), tClose = r2(num(R.j.closing) * sign) || r2(tOpen + theirs.reduce((s, e) => s + e.amt, 0));
+  RECON.res = { ...res, from, to, tFrom: dates[0] || from, before, oClose, tOpen, tClose, nO: ours.length, nT: theirs.length };
+}
+function reconText() {
+  const R = RECON, r = R.res, a = acc(R.accId), c = R.cur === "SAR" ? "ريال" : "جنيه", f = x => fmt(Math.abs(x));
+  const side = x => x > 0.01 ? `عليكم لينا ${f(x)} ${c}` : x < -0.01 ? `لحضرتكم علينا ${f(x)} ${c}` : "صفر";
+  const L = [`السلام عليكم، راجعنا كشف حساب ${a.name} من ${r.tFrom} لـ ${r.to}:`, `• الرصيد عندكم: ${side(r.tClose)}`, `• الرصيد عندنا: ${side(r.oClose)}`];
+  if (Math.abs(r.tClose - r.oClose) < 0.01) L.push("الحسابين مطابقين ✅");
+  else {
+    L.push(`الفرق ${f(r.tClose - r.oClose)} ${c}، وتفاصيله:`);
+    r.onlyT.forEach(x => L.push(`- عندكم ومش عندنا: ${x.date} ${x.desc}${x.ref ? " (" + x.ref + ")" : ""} — ${f(x.amt)} ${x.amt < 0 ? "علينا" : "لينا"}`));
+    r.onlyO.forEach(x => L.push(`- عندنا ومش عندكم: ${x.date} ${x.desc}${x.ref ? " (" + x.ref + ")" : ""} — ${f(x.amt)} ${x.amt < 0 ? "علينا" : "لينا"}`));
+    r.diffs.forEach(x => L.push(`- مبلغ مختلف: ${x.t.date} ${x.t.desc} — عندكم ${f(x.t.amt)} وعندنا ${f(x.o.amt)}`));
+    if (Math.abs(r.tOpen - r.before) > 0.01) L.push(`- رصيد أول المدة: عندكم ${side(r.tOpen)} وعندنا ${side(r.before)}`);
+  }
+  L.push("برجاء المراجعة والرد. شكراً."); return L.join("\n");
+}
+function viewRecon(id) {
+  if (!RECON || (id && RECON.accId !== id)) RECON = { accId: id || RECON?.accId || "", cur: "EGP", flip: false };
+  const R = RECON, a = acc(R.accId);
+  const rowsT = L => L.map(x => `<tr${x.opId || x.trId ? ` class="cl" data-o="${x.opId || ""}" data-t="${x.trId || ""}"` : ""}><td class="n">${esc(x.date)}</td><td class="n">${esc(x.ref || "")}</td><td>${esc(x.desc || "")}</td><td>${N(x.amt, x.amt < 0 ? "neg" : "")}</td></tr>`).join("");
+  const tb = (L, h) => L.length ? `<div class="tw"><table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>المبلغ (+ عليه / − له)</th></tr>${rowsT(L)}</table></div>` : `<p class="mut">${h}</p>`;
+  let out = "";
+  if (R.res) {
+    const r = R.res, dif = r2(r.tClose - r.oClose), sT = r.onlyT.reduce((s, x) => s + x.amt, 0), sO = r.onlyO.reduce((s, x) => s + x.amt, 0), sD = r.diffs.reduce((s, x) => s + x.d, 0), dOpen = r2(r.tOpen - r.before);
+    const unexpl = r2(dif - (sT - sO + sD + dOpen));
+    out = `<div class="card"><h2>النتيجة</h2><div class="grid g4">
+      <div class="stat"><span>الرصيد في كشفهم</span><b>${balTxt(r.tClose, a.kind)}</b></div><div class="stat"><span>الرصيد عندنا (لحد ${esc(r.to)})</span><b>${balTxt(r.oClose, a.kind)}</b></div>
+      <div class="stat"><span>الفرق</span><b class="${Math.abs(dif) < 0.01 ? "pos" : "neg"}">${Math.abs(dif) < 0.01 ? "مطابق ✅" : fmt(dif)}</b></div><div class="stat"><span>بنود متطابقة</span><b>${r.pairs.length + r.combos.length} <small class="mut">من ${r.nT} عندهم / ${r.nO} عندنا</small></b></div></div>
+      <p class="mut" style="font-size:13px">الفرق = بنود عندهم بس (${fmt(sT)}) − بنود عندنا بس (${fmt(sO)}) + فروق مبالغ (${fmt(sD)})${Math.abs(dOpen) > 0.01 ? ` + فرق رصيد أول المدة (${fmt(dOpen)})` : ""}${Math.abs(unexpl) > 1 ? ` · <b class="neg">باقي ${fmt(unexpl)} مش متفسر — غالباً الـ AI قرا بند غلط، راجع كشفهم</b>` : ""}</p>
+      <div class="row"><button class="btn" id="rwa">📋 انسخ رسالة للمحاسب</button><button class="btn g" id="rpr">🖨️ طباعة</button><button class="btn g" id="rfl">↕️ اعكس إشارات كشفهم</button>
+       <label style="display:flex;gap:6px;align-items:center">من <input type="date" id="rfr" value="${esc(r.from)}" style="width:auto"></label><label style="display:flex;gap:6px;align-items:center">لحد <input type="date" id="rto" value="${esc(r.to)}" style="width:auto"></label></div></div>
+     <div class="card"><h2 class="neg">في كشفهم ومش عندنا (${r.onlyT.length})</h2>${tb(r.onlyT, "مفيش")}</div>
+     <div class="card"><h2 class="neg">عندنا ومش في كشفهم (${r.onlyO.length})</h2>${tb(r.onlyO, "مفيش")}</div>
+     <div class="card"><h2>مبالغ مختلفة (${r.diffs.length})</h2>${r.diffs.length ? `<div class="tw"><table><tr><th>التاريخ</th><th>البيان عندهم</th><th>عندهم</th><th>عندنا</th><th>الفرق</th></tr>${r.diffs.map(x => `<tr><td class="n">${esc(x.t.date)}</td><td>${esc(x.t.desc)}</td><td>${N(x.t.amt)}</td><td>${N(x.o.amt)}</td><td>${N(x.d, "neg")}</td></tr>`).join("")}</table></div>` : `<p class="mut">مفيش</p>`}</div>
+     <div class="card"><h2 class="pos">متطابق (${r.pairs.length + r.combos.length})</h2><details><summary>اعرض</summary><div class="tw"><table><tr><th>عندهم</th><th>عندنا</th><th>المبلغ</th></tr>${r.pairs.concat(r.combos).map(p => `<tr><td>${p.t.map(x => esc(x.date + " " + x.desc)).join("<br>")}</td><td>${p.o.map(x => esc(x.date + " " + (x.ref || "") + " " + x.desc)).join("<br>")}</td><td>${p.t.map(x => fmt(x.amt)).join(" + ")}${p.o.length > 1 ? ` = ${p.o.map(x => fmt(x.amt)).join(" + ")}` : ""}</td></tr>`).join("")}</table></div></details></div>`;
+  }
+  $("#view").innerHTML = `<div class="row"><h1>🔍 مطابقة كشف حساب</h1></div>
+   <div class="card"><p class="mut" style="font-size:13px;margin-top:0">اختار الحساب وارفع الكشف اللي جالك من الشركة (PDF أو صورة أو إكسل). الـ AI بيقرا البنود ويقارنها بحسابنا، ويطلعلك الفرق فين بالظبط.</p>
+    <div class="grid g4"><div style="grid-column:span 2"><label>الحساب</label>${pickerHTML("racc", R.accId, "", "اكتب اسم الشركة…")}</div>
+     <div><label>العملة</label><select id="rcur"><option value="EGP">جنيه</option><option value="SAR" ${R.cur === "SAR" ? "selected" : ""}>ريال</option></select></div>
+     <div><label>الكشف</label><input type="file" id="rfile" accept="application/pdf,image/*,.xlsx,.xls,.csv,.txt"></div></div><br>
+    <div class="row"><button class="btn" id="rgo">✨ طابق</button><span id="rst" class="mut">${R.j ? `اتقرا ${R.j.rows.length} بند من "${esc(R.file || "")}"` : ""}</span></div></div>${out}`;
+  const pk = $("#view [name=racc]")?.closest("form, .card") || $("#view"); bindPickers(pk);
+  $$("#view tr[data-o], #view tr[data-t]").forEach(tr => tr.onclick = () => { if (tr.dataset.o) location.hash = "#/op/" + tr.dataset.o; else if (tr.dataset.t) { const t = S.transfers.find(x => x.id === tr.dataset.t); if (t) transferModal(t); } });
+  $("#rgo").onclick = async () => {
+    const id2 = pid($("#view [name=racc]")), f = $("#rfile").files[0];
+    if (!id2) return toast("اختار الحساب من القائمة");
+    const cur = $("#rcur").value;
+    if (!f && !(R.j && R.accId === id2 && R.cur === cur)) return toast("ارفع الكشف");
+    $("#rgo").disabled = true;
+    try {
+      if (f) { $("#rst").textContent = "⏳ بيقرا الكشف… (ممكن ياخد دقيقة)"; const j = await reconRead(f, acc(id2), cur); RECON = { accId: id2, cur, flip: false, j, file: f.name }; }
+      else Object.assign(RECON, { accId: id2, cur });
+      reconRun();
+      // if the AI got the direction backwards, the flipped version matches far more rows
+      const k = RECON.res.pairs.length + RECON.res.combos.length; RECON.flip = true; reconRun(); const k2 = RECON.res.pairs.length + RECON.res.combos.length;
+      if (k2 <= k) { RECON.flip = false; reconRun(); }
+      viewRecon(id2);
+    } catch (e) { $("#rst").textContent = "❌ " + (e.message || "فشل"); $("#rgo").disabled = false; }
+  };
+  if (R.res) {
+    $("#rfl").onclick = () => { RECON.flip = !RECON.flip; reconRun(); viewRecon(); };
+    $("#rfr").onchange = $("#rto").onchange = () => { RECON.from = $("#rfr").value; RECON.to = $("#rto").value; reconRun(); viewRecon(); };
+    $("#rwa").onclick = async () => { const t = reconText(); try { await navigator.clipboard.writeText(t); toast("✅ اتنسخت — الصقها في الواتساب"); } catch (e) { modal(`<h2>الرسالة</h2><textarea rows="14" style="width:100%">${esc(t)}</textarea><br><br><button class="btn g" id="xx">قفل</button>`, (m, close) => $("#xx", m).onclick = close); } };
+    $("#rpr").onclick = () => print();
+  }
 }
 
 /* ---------- transfers ---------- */
