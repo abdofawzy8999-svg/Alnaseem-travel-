@@ -1318,7 +1318,8 @@ Return every movement row converted to OUR point of view: "amount" > 0 means the
 How to convert: if issued by the other party, THEIR debit/مدين/عليه toward us = we owe them = negative, THEIR credit/دائن/له = positive. If issued by us, عليه = positive, له = negative. Use the running balance column to check every sign: consecutive balances must change by exactly the row amount.
 Opening-balance rows (رصيد أول المدة / رصيد سابق) go to "opening", not to rows. Rows with no amount are skipped. Keep the reference numbers (بوكست، إيصال، PNR) in "ref" and the description in "desc" (short Arabic). Dates as YYYY-MM-DD (input may be DD/MM/YYYY).
 Only rows in currency ${cur} (${CUR[cur]}); if the statement converts riyals to pounds, use the pound amount.
-Return ONLY JSON: {"issuer":"them|us","opening":0,"closing":0,"rows":[{"date":"YYYY-MM-DD","desc":"","ref":"","amount":0}]}
+Also copy each row's running balance exactly as printed (with its sign as printed, ignore direction) into "bal" (null if the statement has no balance column), and the printed opening balance into "openBal".
+Return ONLY JSON: {"issuer":"them|us","opening":0,"openBal":0,"closing":0,"rows":[{"date":"YYYY-MM-DD","desc":"","ref":"","amount":0,"bal":0}]}
 "opening" and "closing" are balances from OUR point of view (positive = they owe us). If the statement shows no closing balance, compute it.
 ${csv ? "Statement (spreadsheet as CSV):\n" + csv : ""}`;
 }
@@ -1337,7 +1338,19 @@ async function reconRead(file, a, cur) {
   }
   const raw = await api.ai(parts);
   const j = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim());
-  j.rows = (j.rows || []).map((r, i) => ({ i, date: String(r.date || "").slice(0, 10), desc: String(r.desc || ""), ref: String(r.ref || ""), amt: r2(num(r.amount)) })).filter(r => r.amt);
+  j.rows = (j.rows || []).map((r, i) => ({ i, date: String(r.date || "").slice(0, 10), desc: String(r.desc || ""), ref: String(r.ref || ""), amt: r2(num(r.amount)), bal: r.bal == null || r.bal === "" ? null : num(r.bal) })).filter(r => r.amt);
+  // the model sometimes flips a sign: the printed running balance is the truth. Find how their balance maps to our
+  // direction (k = ±1) from the rows that agree, then fix every row whose size matches the balance change.
+  const R = j.rows, hasB = R.filter(r => r.bal != null).length >= Math.max(3, R.length * 0.6);
+  if (hasB) {
+    const start = j.openBal != null && j.openBal !== "" ? num(j.openBal) : (R[0].bal != null ? R[0].bal - R[0].amt : 0);
+    const dl = R.map((r, i) => r.bal == null ? null : r2(r.bal - (i ? (R[i - 1].bal ?? 0) : start)));
+    const votes = k => R.filter((r, i) => dl[i] != null && Math.abs(r.amt - k * dl[i]) < 0.01).length;
+    const k = votes(1) >= votes(-1) ? 1 : -1; let fixed = 0;
+    R.forEach((r, i) => { if (dl[i] != null && Math.abs(Math.abs(r.amt) - Math.abs(dl[i])) < 0.01 && Math.abs(r.amt - k * dl[i]) > 0.01) { r.amt = r2(k * dl[i]); fixed++; } });
+    const last = [...R].reverse().find(r => r.bal != null); if (last) j.closing = r2(k * last.bal);
+    j.opening = r2(k * start); j.fixed = fixed;
+  }
   return j;
 }
 const dDiff = (a, b) => Math.abs((Date.parse(a) || 0) - (Date.parse(b) || 0)) / 864e5;
@@ -1361,11 +1374,21 @@ function reconRun() {
   // our side starts a little before their first row: the same payment is often booked a few days apart
   const dates = theirs.map(r => r.date).filter(Boolean).sort(), back = d => d ? new Date(Date.parse(d) - 20 * 864e5).toISOString().slice(0, 10) : "";
   const from = R.from || back(dates[0]), to = R.to || dates[dates.length - 1] || today();
-  const before = r2(opn + all.filter(e => e.date < from).reduce((s, e) => s + e.amt, 0));
-  const ours = all.filter(e => e.date >= from && e.date <= to);
-  const res = reconMatch(ours, theirs);
+  // an account carried over from the old app starts with one opening balance: compare their running balance on
+  // that day with it, and only match the movements after it one by one
+  const cut = opn && a.createdAt ? new Date(a.createdAt + 2 * 3600e3).toISOString().slice(0, 10) : "";
+  let pre = null, tRows = theirs;
+  if (cut && dates[0] && dates[0] < cut) {
+    const tPre = theirs.filter(r => r.date < cut), tBal = r2(r2(num(R.j.opening) * sign) + tPre.reduce((s, r) => s + r.amt, 0));
+    const oBal = r2(opn + all.filter(e => e.date < cut).reduce((s, e) => s + e.amt, 0));
+    pre = { cut, tBal, oBal, n: tPre.length }; tRows = theirs.filter(r => r.date >= cut);
+  }
+  const from2 = pre ? pre.cut : from;
+  const before = pre ? pre.oBal : r2(opn + all.filter(e => e.date < from).reduce((s, e) => s + e.amt, 0));
+  const ours = all.filter(e => e.date >= from2 && e.date <= to);
+  const res = reconMatch(ours, tRows);
   const oClose = r2(before + ours.reduce((s, e) => s + e.amt, 0)), tOpen = r2(num(R.j.opening) * sign), tClose = r2(num(R.j.closing) * sign) || r2(tOpen + theirs.reduce((s, e) => s + e.amt, 0));
-  RECON.res = { ...res, from, to, tFrom: dates[0] || from, before, oClose, tOpen, tClose, nO: ours.length, nT: theirs.length };
+  RECON.res = { ...res, from, to, tFrom: dates[0] || from, before, oClose, tOpen: pre ? pre.tBal : tOpen, tClose, nO: ours.length, nT: tRows.length, pre };
 }
 function reconText() {
   const R = RECON, r = R.res, a = acc(R.accId), c = R.cur === "SAR" ? "ريال" : "جنيه", f = x => fmt(Math.abs(x));
@@ -1377,7 +1400,7 @@ function reconText() {
     r.onlyT.forEach(x => L.push(`- عندكم ومش عندنا: ${x.date} ${x.desc}${x.ref ? " (" + x.ref + ")" : ""} — ${f(x.amt)} ${x.amt < 0 ? "علينا" : "لينا"}`));
     r.onlyO.forEach(x => L.push(`- عندنا ومش عندكم: ${x.date} ${x.desc}${x.ref ? " (" + x.ref + ")" : ""} — ${f(x.amt)} ${x.amt < 0 ? "علينا" : "لينا"}`));
     r.diffs.forEach(x => L.push(`- مبلغ مختلف: ${x.t.date} ${x.t.desc} — عندكم ${f(x.t.amt)} وعندنا ${f(x.o.amt)}`));
-    if (Math.abs(r.tOpen - r.before) > 0.01) L.push(`- رصيد أول المدة: عندكم ${side(r.tOpen)} وعندنا ${side(r.before)}`);
+    if (Math.abs(r.tOpen - r.before) > 0.01) L.push(r.pre ? `- الرصيد يوم ${r.pre.cut}: عندكم ${side(r.tOpen)} وعندنا ${side(r.before)} (الفرق ${f(r.tOpen - r.before)})` : `- رصيد أول المدة: عندكم ${side(r.tOpen)} وعندنا ${side(r.before)}`);
   }
   L.push("برجاء المراجعة والرد. شكراً."); return L.join("\n");
 }
@@ -1393,7 +1416,9 @@ function viewRecon(id) {
     out = `<div class="card"><h2>النتيجة</h2><div class="grid g4">
       <div class="stat"><span>الرصيد في كشفهم</span><b>${balTxt(r.tClose, a.kind)}</b></div><div class="stat"><span>الرصيد عندنا (لحد ${esc(r.to)})</span><b>${balTxt(r.oClose, a.kind)}</b></div>
       <div class="stat"><span>الفرق</span><b class="${Math.abs(dif) < 0.01 ? "pos" : "neg"}">${Math.abs(dif) < 0.01 ? "مطابق ✅" : fmt(dif)}</b></div><div class="stat"><span>بنود متطابقة</span><b>${r.pairs.length + r.combos.length} <small class="mut">من ${r.nT} عندهم / ${r.nO} عندنا</small></b></div></div>
-      <p class="mut" style="font-size:13px">الفرق = بنود عندهم بس (${fmt(sT)}) − بنود عندنا بس (${fmt(sO)}) + فروق مبالغ (${fmt(sD)})${Math.abs(dOpen) > 0.01 ? ` + فرق رصيد أول المدة (${fmt(dOpen)})` : ""}${Math.abs(unexpl) > 1 ? ` · <b class="neg">باقي ${fmt(unexpl)} مش متفسر — غالباً الـ AI قرا بند غلط، راجع كشفهم</b>` : ""}</p>
+      ${r.pre ? `<p style="font-size:14px">📌 الحساب ده دخل السيستم يوم ${esc(r.pre.cut)} برصيد افتتاحي من السيستم القديم، فـ ${r.pre.n} بند قبل اليوم ده اتقارنوا كرصيد: <b>رصيدهم يومها ${balTxt(r.pre.tBal, a.kind)}</b> · <b>رصيدنا الافتتاحي ${balTxt(r.pre.oBal, a.kind)}</b> ${Math.abs(r.pre.tBal - r.pre.oBal) < 0.01 ? "✅" : `→ فرق <b class="neg">${fmt(r.pre.tBal - r.pre.oBal)}</b> (راجعه مع كشف السيستم القديم)`}</p>` : ""}
+      ${R.j.fixed ? `<p class="mut" style="font-size:12px">اتصلح اتجاه ${R.j.fixed} بند من عمود الرصيد في الكشف.</p>` : ""}
+      <p class="mut" style="font-size:13px">الفرق = بنود عندهم بس (${fmt(sT)}) − بنود عندنا بس (${fmt(sO)}) + فروق مبالغ (${fmt(sD)})${Math.abs(dOpen) > 0.01 ? ` + ${r.pre ? "فرق الرصيد قبل السيستم" : "فرق رصيد أول المدة"} (${fmt(dOpen)})` : ""}${Math.abs(unexpl) > 1 ? ` · <b class="neg">باقي ${fmt(unexpl)} مش متفسر — غالباً الـ AI قرا بند غلط، راجع كشفهم</b>` : ""}</p>
       <div class="row"><button class="btn" id="rwa">📋 انسخ رسالة للمحاسب</button><button class="btn g" id="rpr">🖨️ طباعة</button><button class="btn g" id="rfl">↕️ اعكس إشارات كشفهم</button>
        <label style="display:flex;gap:6px;align-items:center">من <input type="date" id="rfr" value="${esc(r.from)}" style="width:auto"></label><label style="display:flex;gap:6px;align-items:center">لحد <input type="date" id="rto" value="${esc(r.to)}" style="width:auto"></label></div></div>
      <div class="card"><h2 class="neg">في كشفهم ومش عندنا (${r.onlyT.length})</h2>${tb(r.onlyT, "مفيش")}</div>
