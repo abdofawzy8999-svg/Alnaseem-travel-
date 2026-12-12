@@ -1486,11 +1486,16 @@ const notesUnread = () => (S.notes || []).filter(n => (n.parts || []).includes(S
 function noteBadge() { const a = $('#nav a[data-h="notes"]'); if (a) { const k = notesUnread().length; a.innerHTML = "💬 المنشن" + (k ? ` <span class="tag late">${k}</span>` : ""); } }
 const opLabel = o => [o.no, TYPES[o.type], o.details?.pax || accName(o.customer)].filter(Boolean).join(" · ");
 function noteModal(o) {
-  const ppl = (S.staff || []).filter(x => !x.off && x.email && x.email.toLowerCase() !== S.email);
-  if (!ppl.length) return toast("مفيش موظفين ليهم إيميل دخول — ضيف الإيميل من صفحة الموظفين");
+  // anyone with a login: staff with an email, users with full access (the accountant) and the owner
+  const P = new Map();
+  (S.staff || []).filter(x => !x.off && x.email).forEach(x => P.set(x.email.toLowerCase(), { email: x.email.toLowerCase(), name: x.name, id: x.id }));
+  (S.users || []).filter(u => u.role === "full").forEach(u => { if (!P.has(u.id)) P.set(u.id, { email: u.id, name: staffBy(u.staffId)?.name || u.name || u.id.split("@")[0] + " (صلاحية كاملة)" }); });
+  if (OWNER && !P.has(OWNER)) P.set(OWNER, { email: OWNER, name: "المدير" });
+  const ppl = [...P.values()].filter(x => x.email !== S.email);
+  if (!ppl.length) return toast("مفيش حد ليه إيميل دخول — ضيف الإيميل من صفحة الموظفين أو المستخدمين");
   const me = myStaff()?.id;
   modal(`<h2>💬 منشن على ${esc(opLabel(o))}</h2>
-  <div class="grid g2"><div><label>لمين</label><select id="nto">${ppl.map(x => `<option value="${esc(x.email.toLowerCase())}" ${x.id === o.staffId && x.id !== me ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
+  <div class="grid g2"><div><label>لمين</label><select id="nto">${ppl.map(x => `<option value="${esc(x.email)}" ${x.id && x.id === o.staffId && x.id !== me ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
   <div><label>النوع</label><select id="nk">${Object.entries(NKIND).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></div></div>
   <label>الرسالة</label><textarea id="ntx" rows="4" placeholder="مثلاً: التكلفة دي اتدفعت من أنهي حساب؟ / ابعت صورة الإيصال / راجع سعر البيع"></textarea><br><br>
   <div class="row"><button class="btn" id="nok">إرسال</button><button class="btn g" id="nx">إلغاء</button></div>`, (m, close) => {
@@ -1498,7 +1503,7 @@ function noteModal(o) {
     $("#nok", m).onclick = async () => {
       const text = $("#ntx", m).value.trim(), to = $("#nto", m).value; if (!text) return toast("اكتب الرسالة");
       const now = Date.now(), id = api.newId("accNotes");
-      const d = { opId: o.id, opNo: o.no || "", opLabel: opLabel(o), kind: $("#nk", m).value, from: S.email, fromName: myName(), to: [to], toName: (S.staff || []).find(x => (x.email || "").toLowerCase() === to)?.name || to, parts: [S.email, to], status: "open", msgs: [{ by: S.email, name: myName(), text, at: now }], at: now, updatedAt: now, seen: { [S.email.replace(/\./g, "_")]: now } };
+      const d = { opId: o.id, opNo: o.no || "", opLabel: opLabel(o), kind: $("#nk", m).value, from: S.email, fromName: myName(), to: [to], toName: ppl.find(x => x.email === to)?.name || to, parts: [S.email, to], status: "open", msgs: [{ by: S.email, name: myName(), text, at: now }], at: now, updatedAt: now, seen: { [S.email.replace(/\./g, "_")]: now } };
       $("#nok", m).disabled = true;
       try { await api.commit([{ col: "accNotes", id, data: d }]); toast("✅ اتبعت لـ " + d.toName); close(); if (!S.notes.some(n => n.id === id)) S.notes = S.notes.concat([{ id, ...d }]); route(true); } catch (e) { toast(e.message); $("#nok", m).disabled = false; }
     };
