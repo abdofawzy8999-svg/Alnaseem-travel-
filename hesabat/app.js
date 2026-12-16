@@ -133,7 +133,7 @@ async function firebaseApi() {
   };
 }
 function demoApi() {
-  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {}, closings: {}, snapshots: {}, staff: {}, accLog: {}, accBackups: {}, accNotes: {} }, L = {};
+  const mem = { accounts: {}, ops: {}, transfers: {}, accUsers: {}, accFiles: {}, comms: {}, accMeta: {}, closings: {}, snapshots: {}, staff: {}, accLog: {}, accBackups: {}, accNotes: {}, trips: {}, team: {} }, L = {};
   const fire = col => (L[col] || []).forEach(cb => cb(Object.entries(mem[col]).map(([id, d]) => ({ id, ...d }))));
   let seq = 0, cnt = { op: 0, tr: 0 };
   const seed = [["c1", "الخزينة - كاش", "cash"], ["b1", "إنستاباي / بنك", "bank"], ["s1", "مصر للطيران", "supplier"], ["s2", "وكيل التأشيرات - الرياض", "supplier"], ["p1", "أحمد (موظف)", "partner"], ["u1", "عهدة أحمد", "custody"], ["k1", "محمد علي", "customer", "01001234567"], ["k2", "شركة الأمل للمقاولات", "company", "0225551234"]];
@@ -727,6 +727,7 @@ function viewOpForm(op) {
     if (o.pays.some(p => !p.from || !p.to || p.from === p.to)) return toast("التحويل لازم يكون من حساب إلى حساب مختلف");
     if (o.pays.some(p => p.toCur && p.toCur !== p.cur && !p.toAmount)) return toast("اكتب المبلغ الواصل بالعملة التانية");
     const c = calcOp(o); if (c.warn.length) return toast(c.warn[0]);
+    if (o.type === "ticket" && !newFiles.length && !(op.files || []).some(f => !removed.includes(f.id))) return toast("لازم ترفع صورة التذكرة أو ملفها (PDF) قبل الحفظ");
     busy = true; $("#save").textContent = "جاري الحفظ…";
     try {
       const id = op.id || api.newId("ops");
@@ -754,6 +755,7 @@ function viewOpForm(op) {
       const saved = { id, ...o }; S.ops = S.ops.filter(x => x.id !== id).concat([saved]);
       location.hash = "#/op/" + id;
       if (print) setTimeout(() => printOpReceipt(saved), 300);
+      else if (o.type === "ticket" && newFiles.length) setTimeout(() => tripsFromTicket(saved, newFiles.map(f => f.data)), 400);
     } catch (e) { toast("لم يتم الحفظ: " + e.message); }
     busy = false; if ($("#save")) $("#save").textContent = "حفظ العملية";
   }
@@ -775,6 +777,89 @@ async function compress(file, maxSide = 1600) {
   return d;
 }
 
+/* ---------- ticket -> customer reminders (trips in the رحلات النسيم app) ---------- */
+const AIRPORT_TZ = { CAI: "Africa/Cairo", HBE: "Africa/Cairo", SPX: "Africa/Cairo", HRG: "Africa/Cairo", SSH: "Africa/Cairo", LXR: "Africa/Cairo", ASW: "Africa/Cairo", ATZ: "Africa/Cairo", HMB: "Africa/Cairo", RMF: "Africa/Cairo", ALY: "Africa/Cairo",
+  JED: "Asia/Riyadh", RUH: "Asia/Riyadh", MED: "Asia/Riyadh", DMM: "Asia/Riyadh", TIF: "Asia/Riyadh", AHB: "Asia/Riyadh", ELQ: "Asia/Riyadh", TUU: "Asia/Riyadh", YNB: "Asia/Riyadh", GIZ: "Asia/Riyadh", HAS: "Asia/Riyadh", AJF: "Asia/Riyadh", ULH: "Asia/Riyadh", HOF: "Asia/Riyadh", NUM: "Asia/Riyadh",
+  DXB: "Asia/Dubai", AUH: "Asia/Dubai", SHJ: "Asia/Dubai", DWC: "Asia/Dubai", RKT: "Asia/Dubai", KWI: "Asia/Kuwait", DOH: "Asia/Qatar", BAH: "Asia/Bahrain", MCT: "Asia/Muscat", AMM: "Asia/Amman", IST: "Europe/Istanbul", SAW: "Europe/Istanbul", BEY: "Asia/Beirut",
+  KUL: "Asia/Kuala_Lumpur", BKK: "Asia/Bangkok", CMN: "Africa/Casablanca", TUN: "Africa/Tunis", KRT: "Africa/Khartoum", LHR: "Europe/London", CDG: "Europe/Paris", FCO: "Europe/Rome", TAS: "Asia/Tashkent", ALA: "Asia/Almaty" };
+const validTz = z => { try { new Intl.DateTimeFormat("en", { timeZone: z }); return !!z; } catch (_) { return false; } };
+function tzOff(ts, tz) { const p = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(ts)); const g = t => +p.find(x => x.type === t).value; return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour") % 24, g("minute"), g("second")) - ts; }
+function localUtc(date, time, tz) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^\d{1,2}:\d{2}$/.test(time || "")) return null;
+  const [y, m, d] = date.split("-").map(Number), [h, mi] = time.split(":").map(Number), guess = Date.UTC(y, m - 1, d, h, mi);
+  return guess - tzOff(guess - tzOff(guess, tz), tz);
+}
+function waPhone(raw) {
+  let p = String(raw || "").replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[^\d+]/g, "");
+  if (p.startsWith("+")) p = p.slice(1); if (p.startsWith("00")) p = p.slice(2);
+  if (/^01\d{9}$/.test(p)) p = "20" + p.slice(1); else if (/^05\d{8}$/.test(p)) p = "966" + p.slice(1);
+  return /^\d{10,15}$/.test(p) ? p : "";
+}
+const TICKET_PROMPT = today0 => `These file(s) are an airline e-ticket / itinerary for ONE booking of an Egyptian travel agency (English or Arabic, image or PDF).
+Return ONLY one JSON object:
+{"passengers":[string],"segments":[{"airline":"airline name as printed","flightNo":"e.g. NP231","from":"IATA","to":"IATA","depDate":"YYYY-MM-DD","depTime":"HH:MM","arrDate":"YYYY-MM-DD","arrTime":"HH:MM","terminal":"departure terminal as printed, else empty","bag":"checked baggage allowance as printed, e.g. 30 كجم or 2 قطعة × 23 كجم, else empty","pnr":"booking reference / PNR"}]}
+Rules: one segment per flight leg (outbound, connections, return) in travel order. Times are 24h LOCAL times exactly as printed. Convert city/airport names to IATA (Cairo=CAI, Jeddah=JED, Madinah=MED, Riyadh=RUH, Dammam=DMM, Dubai=DXB, Sharjah=SHJ, Borg El Arab=HBE, Sphinx=SPX). Write kg as كجم. Never guess: use "" when not visible. If the year is missing, use the next future date after ${today0}. Don't repeat the same flight twice.`;
+async function tripsFromTicket(o, datas) {
+  datas = (datas || []).filter(d => /^data:(image\/|application\/pdf)/.test(d));
+  if (!datas.length) return;
+  const owner = (staffBy(o.staffId)?.email || "").toLowerCase() || S.email, ownerName = staffBy(o.staffId)?.name || "";
+  const phone0 = o.details?.mobile || acc(o.customer)?.phone || "";
+  modal(`<h2>🔔 تذكيرات العميل — ${esc(o.no || "")}</h2><p id="trst" class="mut">بنقرا التذكرة أوتوماتيك… استنى ثواني</p><div id="trbox"></div>`, async (m, close) => {
+    let segs = [], pax = [];
+    try {
+      const raw = await api.ai([{ text: TICKET_PROMPT(today()) }, ...datas.slice(0, 6).map(d => ({ inlineData: { mimeType: d.slice(5, d.indexOf(";")), data: d.split(",")[1] } }))]);
+      const j = JSON.parse(String(raw).trim().replace(/^```(?:json)?/i, "").replace(/```$/, ""));
+      segs = (j.segments || []).map(x => ({ ...x, from: String(x.from || "").toUpperCase().slice(0, 3), to: String(x.to || "").toUpperCase().slice(0, 3), flightNo: String(x.flightNo || "").replace(/\s+/g, "").toUpperCase(), pnr: String(x.pnr || "").toUpperCase() }));
+      pax = (j.passengers || []).filter(Boolean);
+      $("#trst", m).textContent = segs.length ? "راجع البيانات (من صورة التذكرة) وعدّل لو فيه حاجة غلط، وبعدين احفظ." : "مالقيناش رحلات في الملف. ضيفها بإيدك.";
+    } catch (e) { $("#trst", m).textContent = "ماقدرناش نقرا التذكرة أوتوماتيك — اكتب البيانات بإيدك. (" + (e.message || e) + ")"; }
+    if (!segs.length) segs = [{ airline: o.details?.airline || "", pnr: o.details?.pnr || "", depDate: o.details?.travelDate || "" }];
+    const row = (x = {}) => `<div class="trs card" style="padding:8px;margin:6px 0"><div class="grid g4">
+      <div><label>شركة الطيران</label><input name="airline" value="${esc(x.airline || "")}"></div><div><label>رقم الرحلة</label><input name="flightNo" value="${esc(x.flightNo || "")}" style="text-transform:uppercase"></div><div><label>PNR</label><input name="pnr" value="${esc(x.pnr || o.details?.pnr || "")}" style="text-transform:uppercase"></div>
+      <div><label>من (كود المطار)</label><input name="from" value="${esc(x.from || "")}" maxlength="3" style="text-transform:uppercase"></div><div><label>إلى</label><input name="to" value="${esc(x.to || "")}" maxlength="3" style="text-transform:uppercase"></div><div><label>المبنى</label><input name="terminal" value="${esc(x.terminal || "")}"></div>
+      <div><label>تاريخ الإقلاع</label><input name="depDate" type="date" value="${esc(x.depDate || "")}"></div><div><label>ساعة الإقلاع (محلي)</label><input name="depTime" type="time" value="${esc(x.depTime || "")}"></div><div><label>الشنط المسجلة</label><input name="bag" value="${esc(x.bag || "")}" placeholder="30 كجم"></div>
+      <div><label>تاريخ الهبوط</label><input name="arrDate" type="date" value="${esc(x.arrDate || x.depDate || "")}"></div><div><label>ساعة الهبوط (محلي)</label><input name="arrTime" type="time" value="${esc(x.arrTime || "")}"></div><div style="align-self:end"><button type="button" class="btn g sm trx">✕ حذف الرحلة</button></div></div></div>`;
+    $("#trbox", m).innerHTML = `<div class="grid g2"><div><label>اسم العميل</label><input id="trn" value="${esc(o.details?.pax || pax[0] || accName(o.customer) || "")}"></div><div><label>واتساب العميل</label><input id="trp" inputmode="tel" value="${esc(phone0)}"></div></div>
+      <div id="trl">${segs.map(row).join("")}</div><button type="button" class="btn g" id="tradd">+ رحلة</button>
+      <p class="mut">التذكيرات (10 الصبح اليوم اللي قبل الرحلة · وقت الحضور قبل الإقلاع بـ 4 ساعات · وصلت بالسلامة) هتوصل لـ <b>${esc(ownerName || owner)}</b> في تطبيق رحلات النسيم وعلى الإيميل.</p>
+      <div class="row"><button class="btn" id="trsv">احفظ التذكيرات</button><button class="btn g" id="trcl">بعدين</button></div>`;
+    $("#trl", m).onclick = e => { if (e.target.classList.contains("trx")) e.target.closest(".trs").remove(); };
+    $("#tradd", m).onclick = () => $("#trl", m).insertAdjacentHTML("beforeend", row());
+    $("#trcl", m).onclick = close;
+    $("#trsv", m).onclick = async () => {
+      const name = $("#trn", m).value.trim(), phone = waPhone($("#trp", m).value);
+      const items = $$("#trl .trs", m).map(r => Object.fromEntries([...r.querySelectorAll("input")].map(i => [i.name, i.value.trim()])));
+      if (!items.length) return toast("مفيش رحلات");
+      for (const it of items) { if (!it.from || !it.to || !it.depDate || !it.depTime) return toast("كل رحلة محتاجة: من، إلى، تاريخ وساعة الإقلاع"); }
+      if ($("#trp", m).value.trim() && !phone) return toast("رقم الواتساب مش مظبوط");
+      const W = (o.tripIds || []).map(t => ({ col: "trips", id: t, del: true })), ids = [], group = "op-" + o.id;
+      items.sort((a, b) => (a.depDate + a.depTime).localeCompare(b.depDate + b.depTime)).forEach(it => {
+        const from = it.from.toUpperCase(), to = it.to.toUpperCase(), fromTz = AIRPORT_TZ[from] || "Africa/Cairo", toTz = AIRPORT_TZ[to] || fromTz;
+        const depUtc = localUtc(it.depDate, it.depTime, fromTz); let arrUtc = it.arrTime ? localUtc(it.arrDate || it.depDate, it.arrTime, toTz) : null;
+        if (arrUtc && arrUtc < depUtc) arrUtc += 86400e3;
+        const id = api.newId("trips"); ids.push(id);
+        W.push({ col: "trips", id, data: { kind: "flight", name: name || "عميل", phone, type: "", ref: it.pnr.toUpperCase(), pnr: it.pnr.toUpperCase(), from, to, airline: it.airline, flightNo: it.flightNo.replace(/\s+/g, "").toUpperCase(),
+          place: "", city: "", address: "", companions: "", fromTz, toTz, depDate: it.depDate, depTime: it.depTime, arrDate: it.arrDate || it.depDate, arrTime: it.arrTime, depUtc, arrUtc, terminal: it.terminal, bag: it.bag,
+          ticketIds: [], accFileIds: (o.files || []).map(f => f.id), group, opId: o.id, opNo: o.no || "", createdAt: Date.now(), createdBy: owner, enteredBy: S.email, sent: {}, notified: {} } });
+      });
+      const f = items[0], det = { ...(o.details || {}) };
+      if (!det.pnr && f.pnr) det.pnr = f.pnr.toUpperCase();
+      if (!det.airline && f.airline) det.airline = f.airline;
+      if (!det.travelDate) det.travelDate = f.depDate;
+      if (!det.route) det.route = items.map(x => x.from.toUpperCase()).concat(items[items.length - 1].to.toUpperCase()).join(" / ");
+      if (!det.mobile && phone) det.mobile = $("#trp", m).value.trim();
+      if (!det.pax && name) det.pax = name;
+      W.push({ col: "ops", id: o.id, data: { tripIds: ids, tripsFor: ownerName || owner, details: det, updatedAt: Date.now() }, merge: true });
+      $("#trsv", m).disabled = true;
+      try {
+        await api.commit(W);
+        const x = S.ops.find(y => y.id === o.id); if (x) Object.assign(x, { tripIds: ids, tripsFor: ownerName || owner, details: det });
+        toast(`✅ اتعملت تذكيرات ${ids.length} ${ids.length === 1 ? "رحلة" : "رحلات"}`); close(); if (location.hash === "#/op/" + o.id) route(true);
+      } catch (e) { $("#trsv", m).disabled = false; toast(/permission/i.test(e.message) ? "التذكيرات ماتحفظتش: محتاجين نحدّث قواعد Firebase (قولي)" : "ماتحفظش: " + e.message); }
+    };
+  });
+}
+
 /* ---------- op view ---------- */
 function viewOp(id) {
   const o = S.ops.find(x => x.id === id);
@@ -793,6 +878,7 @@ function viewOp(id) {
    <div class="card"><h2>الموظفين</h2>${(o.shares || []).length ? `<table><tr><th>الموظف</th><th></th><th>نصيبه من الربح</th></tr>${o.shares.map(sh => `<tr><td>${esc(staffBy(sh.sid)?.name || "")}</td><td class="mut">${sh.main ? "المسؤول عن الحجز" : sh.mode === "fixed" ? "مبلغ ثابت" : sh.value + "% من الربح"}</td><td>${N(sh.amount)}</td></tr>`).join("")}</table>` : `<p class="mut">من غير موظف</p>`}</div>
    <div class="card"><h2>العمولات الخارجية</h2>${c.comms.length ? `<table><tr><th>لمين</th><th>النوع</th><th>القيمة</th><th>بالجنيه</th></tr>${c.comms.map(cm => `<tr><td>${esc(accName(cm.acc))}</td><td>${MODES[cm.mode]}</td><td>${cm.value}${cm.mode === "fixed" ? " " + CUR[cm.cur] : "%"}</td><td>${N(cm.amountEGP)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
    <div class="card"><h2>تحويلات العملية</h2>${o.pays?.length ? `<table><tr><th>من</th><th>إلى</th><th>المبلغ</th></tr>${o.pays.map(p => `<tr><td>${esc(accName(p.from))}</td><td>${esc(accName(p.to))}</td><td>${N(p.amount)} ${CUR[p.cur]}${fxTxt(p)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
+   ${o.type === "ticket" ? `<div class="card"><h2>🔔 تذكيرات العميل</h2>${(o.tripIds || []).length ? `<p>✅ اتعمل ${o.tripIds.length} ${o.tripIds.length === 1 ? "رحلة" : "رحلات"} في تطبيق رحلات النسيم${o.tripsFor ? " — التذكيرات بتوصل لـ " + esc(o.tripsFor) : ""}.</p>` : `<p class="mut">لسه مفيش تذكيرات للتذكرة دي.</p>`}<button class="btn g" id="otrips">${(o.tripIds || []).length ? "اقرا التذكرة تاني وعدّل التذكيرات" : "اعمل التذكيرات من صورة التذكرة"}</button></div>` : ""}
    <div class="card"><h2>المرفقات</h2><div class="thumbs" id="fs">${(o.files || []).map(f => `<div class="t" data-f="${f.id}">⏳ ${esc(f.name)}</div>`).join("") || `<p class="mut">لا يوجد</p>`}</div></div>
   </div><div><div class="card sum"><h2>الحساب</h2>
    <div><span>إجمالي البيع ج</span>${N(c.saleE)}</div><div><span>إجمالي التكلفة ج</span>${N(c.costE)}</div>
@@ -812,9 +898,16 @@ function viewOp(id) {
     (o.calc?.comms || []).forEach((cm, i) => W.push({ col: "comms", id: `${o.id}_${i}`, data: commMirror(d, cm, o.id) }));
     await api.commit(W).then(() => toast(closed ? "تم قفل العملية" : "تم إعادة الفتح")).catch(e => toast(e.message));
   };
+  if ($("#otrips")) $("#otrips").onclick = async () => {
+    if (!(o.files || []).length) return toast("ارفع صورة التذكرة الأول من «تعديل»");
+    $("#otrips").disabled = true; $("#otrips").textContent = "بنحمّل الملفات…";
+    const ds = (await Promise.all(o.files.map(f => api.get("accFiles", f.id).catch(() => null)))).filter(d => d && d.data).map(d => d.data);
+    $("#otrips").disabled = false; $("#otrips").textContent = "اعمل التذكيرات من صورة التذكرة";
+    tripsFromTicket(o, ds);
+  };
   $("#dl").onclick = async () => {
     if (!confirm(`حذف العملية ${o.no} نهائياً؟`)) return;
-    const W = [{ col: "ops", id: o.id, del: true }, ...(o.commIds || []).map(cid => ({ col: "comms", id: cid, del: true })), ...(o.files || []).map(f => ({ col: "accFiles", id: f.id, del: true }))];
+    const W = [{ col: "ops", id: o.id, del: true }, ...(o.commIds || []).map(cid => ({ col: "comms", id: cid, del: true })), ...(o.files || []).map(f => ({ col: "accFiles", id: f.id, del: true })), ...(o.tripIds || []).map(t => ({ col: "trips", id: t, del: true }))];
     await api.commit(W).then(() => { toast("تم الحذف"); location.hash = "#/ops"; }).catch(e => toast(e.message));
   };
   (o.files || []).forEach(async f => {
@@ -1719,7 +1812,7 @@ function viewMobile() {
    <div class="m2" id="rates" style="display:none"><div><label>سعر الريال للبيع</label><input name="saleRate" inputmode="decimal"></div><div><label>سعر الريال للشراء</label><input name="buyRate" inputmode="decimal"></div></div>
    <h3>الدفع <small class="mut">(اختياري — كل دفعة لوحدها)</small></h3><div id="mpays"></div>
    <button type="button" class="btn g" id="addPay" style="width:100%;margin-top:8px">+ دفعة تانية</button>
-   <label>صورة (التذكرة / الإيصال)</label><input type="file" name="img" accept="image/*,application/pdf" multiple>
+   <label>صورة التذكرة أو ملفها * <small class="mut">(لازم — منها بتتعمل تذكيرات العميل)</small></label><input type="file" name="img" accept="image/*,application/pdf" multiple>
    <label class="chk"><input type="checkbox" name="closed"> العملية خلصت (اقفلها ونزل الربح)</label>
    <div class="msum" id="ms"></div>
    <button type="button" class="btn big" id="msv">حفظ التذكرة</button></form>`
@@ -1816,6 +1909,7 @@ function viewMobile() {
     if (!q("customer").value.trim()) return toast("اكتب اسم العميل");
     if (!num(q("sale").value)) return toast("اكتب سعر البيع");
     if (num(q("cost").value) && !q("supplier").value.trim()) return toast("اكتب اشتريناها من مين");
+    if (!q("img").files.length) return toast("لازم ترفع صورة التذكرة أو ملفها (PDF)");
     const pl = payLines();
     if (pl.some(p => !p._row.querySelector("[name=pTo]").value.trim())) return toast("اكتب كل دفعة دخلت فين");
     if (pl.some(p => p.toCur && !p.xRate)) return toast("اكتب سعر الريال للدفعة اللي بعملة مختلفة");
@@ -1826,11 +1920,11 @@ function viewMobile() {
       const id = api.newId("ops"), W = []; o.no = await api.nextNo("op");
       const closed = q("closed").checked; o.status = closed ? "closed" : "open"; o.closedDate = closed ? today() : "";
       o.calc = { saleE: c.saleE, costE: c.costE, profit: c.profit, commT: c.commT, net: c.net, sale: c.sale, cost: c.cost, comms: c.comms };
-      stampStaff(o); o.files = [];
-      for (const file of q("img").files) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: await compress(file), name: file.name, opId: id, ts: Date.now(), staffEmails: o.staffEmails } }); o.files.push({ id: fid, name: file.name }); }
+      stampStaff(o); o.files = []; const datas = [];
+      for (const file of q("img").files) { const fid = api.newId("accFiles"), d = await compress(file); datas.push(d); W.push({ col: "accFiles", id: fid, data: { data: d, name: file.name, opId: id, ts: Date.now(), staffEmails: o.staffEmails } }); o.files.push({ id: fid, name: file.name }); }
       o.commIds = []; o.createdAt = o.updatedAt = Date.now(); o.createdBy = o.updatedBy = S.email; o.via = "mobile";
       W.unshift({ col: "ops", id, data: o }); await api.commit(W);
-      S.dirty = false; S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...o }]); toast(`✅ اتحفظت التذكرة ${o.no}`); viewMobile(); scrollTo(0, 0);
+      S.dirty = false; S.ops = S.ops.filter(x => x.id !== id).concat([{ id, ...o }]); toast(`✅ اتحفظت التذكرة ${o.no}`); viewMobile(); scrollTo(0, 0); tripsFromTicket({ id, ...o }, datas);
     } catch (e) { toast("لم يتم الحفظ: " + e.message); $("#msv").disabled = false; $("#msv").textContent = "حفظ التذكرة"; }
   };
 }
@@ -1944,6 +2038,7 @@ function staffModal(st = {}) {
       const id = st.id || api.newId("staff");
       const data = { name, email, salary: num($("#ss", m).value), scheme: $("#sk", m).value, flatRate: num($("#sf", m).value), off: $("#so", m).checked, order: st.order ?? 50, createdAt: st.createdAt || Date.now() };
       const W = [{ col: "staff", id, data }];
+      if (email && S.email === OWNER) W.push({ col: "team", id: email, data: { name, addedAt: Date.now(), by: S.email }, merge: true });
       const old = (st.email || "").toLowerCase();
       if (old && old !== email) { const u = S.users.find(x => x.id === old); if (u?.role === "staff") W.push({ col: "accUsers", id: old, del: true }); }
       if (email && !S.users.some(x => x.id === email && x.role === "full") && email !== OWNER) W.push({ col: "accUsers", id: email, data: { role: "staff", staffId: id, addedAt: Date.now() } });
@@ -3031,9 +3126,9 @@ function viewVisa(id) {
   $$(".vfst").forEach(sel => sel.onchange = () => { const F = fStages(o); F[+sel.dataset.f - 1] = sel.value; o.fst = F; save(`اتحفظت مرحلة ملف ${sel.dataset.f}`); });
   $("#vcnt").onchange = e => { const prev = vCount(o), pb = barN(o); const F = fStages(o); o.vcount = +e.target.value; o.fst = Array.from({ length: o.vcount }, (_, i) => F[i] || F[0] || "new"); o.barCount = pb === prev ? o.vcount : Math.min(pb, o.vcount); o.barcode = o.barCount > 0; o.noBarcode = !o.barcode; save("اتحفظ عدد التأشيرات"); };
   $("#vbarn").onchange = e => { o.barCount = +e.target.value; o.barcode = o.barCount > 0; o.noBarcode = !o.barcode; save("اتحفظ عدد الباركود"); };
-  $("#vsel").onchange = e => { o.staffId = e.target.value; if (o.splits?.[0]?.sid === o.staffId) return toast("البائع والمنفذ نفس الشخص"); save("اتحفظ البائع"); };
+  $("#vsel").onchange = e => { o.staffId = e.target.value; save("اتحفظ البائع"); };
   ["vex", "vexm"].forEach(x => $("#" + x).onchange = () => { reSplit(); if ($("#vex").value && !num($("#vexv").value)) return; save("اتحفظ نصيب المنفذ"); });
-  $("#vexv").onchange = () => { if ($("#vex").value === o.staffId) return toast("البائع والمنفذ نفس الشخص"); reSplit(); save("اتحفظ نصيب المنفذ"); };
+  $("#vexv").onchange = () => { reSplit(); save("اتحفظ نصيب المنفذ"); };
   $("#vsaleS").onclick = () => { const v = num($("#vsale").value); o.sales = v ? [{ acc: o.customer, cur: "EGP", amount: v, note: "" }] : []; save("اتحفظ سعر البيع"); };
   if ($("#cc")) $("#cc").onchange = () => { $("#crt").style.display = $("#cc").value === "SAR" ? "" : "none"; };
   if ($("#cadd")) $("#cadd").onclick = async () => {
@@ -3170,7 +3265,6 @@ function viewVisaForm(op) {
     const name = $("#vn").value.trim(), phone = $("#vm").value.replace(/\s/g, "");
     if (!name) return toast("اكتب اسم صاحب التأشيرة");
     let r = read();
-    if (r.ex && r.ex === r.sid) return toast("البائع والمنفذ نفس الشخص");
     if (r.rows.some(x => x.amt && !x.txt)) return toast("كل تكلفة مكتوب مبلغها لازم يكون جنبها سددنا من مين");
     if (r.pays.some(p => p.amount && !p.txt)) return toast("اختار الخزنة اللي دخلت فيها الدفعة");
     busy = true; $("#vsave").textContent = "جاري الحفظ…";
