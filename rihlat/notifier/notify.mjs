@@ -4,7 +4,7 @@
 // Credentials come from GitHub OIDC -> Google Workload Identity (no stored key).
 import { Firestore } from "@google-cloud/firestore";
 import { GoogleAuth } from "google-auth-library";
-import { msgText, confirmText } from "./messages.mjs";
+import { msgText, confirmText, d24DueUtc } from "./messages.mjs";
 
 const projectId = process.env.FIREBASE_PROJECT || "naseem-rihlat";
 const APP_URL = process.env.APP_URL || "https://abdofawzy8999-svg.github.io/Alnaseem-travel-/rihlat/";
@@ -21,10 +21,12 @@ const kindOf = t => t.kind || "flight";
 function schedule(t) {
   const start = t.depUtc, end = t.arrUtc || (kindOf(t) === "flight" ? start + 3 * H : start + H);
   const third = kindOf(t) === "hotel" ? end - H : kindOf(t) === "embassy" ? end + H : end;
-  return { d24: [start - 24 * H, start - 4 * H], h4: [start - 4 * H, start], arr: [third, third + 30 * H] };
+  // flights: first reminder at 10:00 Cairo time the day before departure
+  const d1 = kindOf(t) === "flight" && t.depDate ? Math.min(d24DueUtc(t), start - 4 * H - 60e3) : start - 24 * H;
+  return { d24: [d1, start - 4 * H], h4: [start - 4 * H, start], arr: [third, third + 30 * H] };
 }
 const LABEL = {
-  flight: { d24: "تذكير قبل السفر بـ 24 ساعة", h4: "وقت الكاونتر", arr: "الوصول بالسلامة" },
+  flight: { d24: "تذكير برحلة بكرة", h4: "وقت الكاونتر", arr: "الوصول بالسلامة" },
   hotel: { d24: "تذكير الفندق قبلها بيوم", h4: "ميعاد دخول الفندق", arr: "الخروج من الفندق" },
   embassy: { d24: "تذكير ميعاد السفارة قبلها بيوم", h4: "ميعاد السفارة بعد 4 ساعات", arr: "متابعة بعد ميعاد السفارة" }
 };
@@ -70,6 +72,22 @@ async function pushOrEscalate(email, title, body, tag) {
     await push(ADMIN, `⚠️ ${nameOfEmail(email)}: ${title}`, `${body}\n— ${nameOfEmail(email)} ${why}، كلّمه يبعت الرسايل أو يفعّل الإشعارات من «الإعدادات».`, "naseem-escalate");
   }
   return r;
+}
+
+/* ---------- email (company Gmail + app password from GitHub secrets) ---------- */
+const MAIL_USER = process.env.GMAIL_USER || "", MAIL_PASS = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
+let mailer = null;
+if (MAIL_USER && MAIL_PASS) {
+  try { const nm = (await import("nodemailer")).default; mailer = nm.createTransport({ service: "gmail", auth: { user: MAIL_USER, pass: MAIL_PASS } }); }
+  catch (e) { console.log("nodemailer not available: " + e.message); }
+}
+console.log(mailer ? "email: ON" : "email: OFF (GMAIL_USER / GMAIL_APP_PASSWORD not set)");
+const escH = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+async function mail(to, subject, blocks) {
+  if (!mailer || !to) return false;
+  const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:15px;line-height:1.7">${blocks.map(b => `<div style="border:1px solid #dde3f0;border-radius:10px;padding:12px;margin:10px 0">${b.title ? `<b>${escH(b.title)}</b><br>` : ""}${b.text ? `<div style="white-space:pre-wrap;background:#f6f8fc;border-radius:8px;padding:10px;margin:6px 0">${escH(b.text)}</div>` : ""}${b.after ? `<div style="white-space:pre-wrap">${escH(b.after)}</div>` : ""}${b.link ? `<a href="${escH(b.link)}" style="display:inline-block;background:#25d366;color:#fff;padding:8px 14px;border-radius:8px;text-decoration:none;margin-top:6px">${escH(b.linkText || "فتح")}</a>` : ""}</div>`).join("")}<p><a href="${APP_URL}">افتح تطبيق رحلات النسيم</a></p></div>`;
+  try { await mailer.sendMail({ from: `النسيم ترافل <${MAIL_USER}>`, to, subject, html, text: blocks.map(b => [b.title, b.text, b.after, b.link].filter(Boolean).join("\n")).join("\n\n———\n\n") }); console.log(`mail sent: ${subject}`); return true; }
+  catch (e) { console.log("mail failed: " + e.message); return false; }
 }
 
 
@@ -149,8 +167,9 @@ const snap = await db.collection("trips").where("depUtc", ">", now - 3 * 24 * H)
 if (ADB_KEY) for (const d of snap.docs) {
   const t = d.data();
   if (kindOf(t) !== "flight" || !t.flightNo || t.check) continue;
+  // checked once, ~an hour before the first reminder (10:00 Cairo the day before), so the reminder goes out with the right time
   const left = t.depUtc - now;
-  if (left > 26 * H || left < 3 * H) continue;
+  if (now < schedule(t).d24[0] - 75 * 60e3 || left < 3 * H) continue;
   try { const check = await checkFlight(t); await d.ref.update({ check }); t.check = check; console.log(`check ${t.flightNo} ${t.depDate}: found=${check.found} ${check.status} changed=${check.changed}`); }
   catch (e) { console.log(`check failed ${t.flightNo}: ${e.message}`); }
 }
@@ -165,6 +184,11 @@ for (const [email, list] of Object.entries(changesByOwner)) {
   if (!email) continue;
   const body = list.map(({ t, check }) => `${t.name} · ${t.flightNo}: ${check.status === "cancelled" ? "اتلغت" : `المعاد الجديد ${check.depDate} ${check.depTime}`}`).join("\n");
   await pushOrEscalate(email, list.length === 1 ? `⚠️ تغيير في رحلة ${list[0].t.name}` : `⚠️ تغيير في ${list.length} رحلات`, body + "\nافتح التطبيق واعتمد المعاد الجديد", "naseem-change");
+  await mail(email, list.length === 1 ? `⚠️ تغيير في رحلة ${list[0].t.name} (${list[0].t.flightNo})` : `⚠️ تغيير في ${list.length} رحلات`, list.map(({ t, check }) => ({
+    title: `${t.name} · ${t.airline || ""} ${t.flightNo} · ${t.from} / ${t.to}`,
+    after: `المسجل عندنا: ${t.depDate} الساعة ${t.depTime}\n${check.status === "cancelled" ? "على أنظمة الطيران: الرحلة ظاهرة ملغية" : `على أنظمة الطيران: ${check.depDate} الساعة ${check.depTime}${check.arrTime ? " · الهبوط " + check.arrTime : ""}`}\nالمصدر: AeroDataBox — اتأكد من موقع الشركة بالـ PNR ${t.pnr || t.ref || ""} قبل ما تعتمد.\nالتذكيرات واقفة لحد ما تعتمد المعاد الجديد من التطبيق.`,
+    link: APP_URL, linkText: "افتح التطبيق واعتمد"
+  })));
   for (const x of list) await x.ref.update({ "check.alerted": now });
 }
 
@@ -172,6 +196,7 @@ for (const [email, list] of Object.entries(changesByOwner)) {
 const dueByOwner = {};
 for (const d of snap.docs) {
   const t = d.data(); if (!t.depUtc) continue;
+  if (t.check && t.check.changed && !t.check.resolved) continue; // hold reminders until the employee approves the new time
   const sc = schedule(t);
   for (const k of Object.keys(sc)) {
     const [from, until] = sc[k];
@@ -217,6 +242,14 @@ for (const [email, due] of Object.entries(dueByOwner)) {
   const title = due.length === 1 ? `رسالة واتساب لـ ${due[0].t.name}` : `${due.length} رسايل واتساب للعملاء لازم تتبعت`;
   const body = due.slice(0, 6).map(x => `${x.t.name} · ${LABEL[kindOf(x.t)][x.k]} (${what(x.t)})`).join("\n") + (due.length > 6 ? `\n+${due.length - 6} كمان` : "");
   await pushOrEscalate(email, title, body, "naseem-due");
+  // email: each draft, then the customer's number on its own, then a ready WhatsApp link
+  const localNo = p => /^20\d{10}$/.test(p || "") ? "0" + p.slice(2) : (p || "");
+  await mail(email, title, due.map(x => ({
+    title: `${x.t.name} · ${LABEL[kindOf(x.t)][x.k]} (${what(x.t)})`,
+    text: msgText(x.t, x.k),
+    after: x.t.phone ? `رقم العميل:\n${localNo(x.t.phone)}` : "رقم العميل مش متسجل",
+    link: x.t.phone ? "https://wa.me/" + x.t.phone + "?text=" + encodeURIComponent(msgText(x.t, x.k)) : "", linkText: "ابعت على واتساب"
+  })));
 }
 if (all.length) {
   const batch = db.batch();
