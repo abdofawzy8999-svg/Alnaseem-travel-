@@ -33,7 +33,7 @@ jobs:
           node-version: 20
       - name: Install libraries
         working-directory: rihlat/notifier
-        run: npm install --no-save --no-audit --no-fund @google-cloud/firestore@7.11.0 google-auth-library@9.15.0
+        run: npm install --no-save --no-audit --no-fund @google-cloud/firestore@7.11.0 google-auth-library@9.15.0 nodemailer@6.9.16
       - name: Send due notifications
         working-directory: rihlat/notifier
         env:
@@ -44,6 +44,8 @@ jobs:
           GREEN_ID: ${{ secrets.GREEN_ID }}
           GREEN_TOKEN: ${{ secrets.GREEN_TOKEN }}
           AERODATABOX_KEY: ${{ secrets.AERODATABOX_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           APP_URL: https://abdofawzy8999-svg.github.io/Alnaseem-travel-/rihlat/
         run: node notify.mjs
       - name: Keep the schedule alive (GitHub pauses idle schedules after 60 days)
