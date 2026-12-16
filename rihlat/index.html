@@ -89,7 +89,7 @@ details summary{cursor:pointer;font-weight:600;font-size:.85rem}
 .change a{color:inherit}
 .ok-badge{font-size:.75rem;color:var(--ok)}
 .ticket-img{max-width:100%;border-radius:10px;border:1px solid var(--line)}
-.nav{position:fixed;bottom:0;inset-inline:0;z-index:6;background:var(--surface);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding-bottom:env(safe-area-inset-bottom,0px)}
+.nav{position:fixed;bottom:0;inset-inline:0;z-index:6;background:var(--surface);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom,0px)}
 .nav button{font:inherit;background:none;border:0;color:var(--muted);height:var(--nav-h);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:.78rem;font-weight:600;cursor:pointer;position:relative}
 .nav button svg{width:24px;height:24px}
 .nav button[aria-current="page"]{color:var(--brand)}
@@ -191,6 +191,8 @@ details summary{cursor:pointer;font-weight:600;font-size:.85rem}
       <div id="upcoming"><div class="empty">بنحمّل…</div></div>
     </section>
 
+    <section id="t-work" class="panel" hidden><div id="work-box"><div class="empty">بنحمّل…</div></div></section>
+
     <section id="t-settings" hidden style="display:flex;flex-direction:column;gap:16px">
       <div class="panel">
         <h2>الإشعارات على الموبايل ده</h2>
@@ -226,6 +228,7 @@ details summary{cursor:pointer;font-weight:600;font-size:.85rem}
     <button data-tab="queue" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>الرسايل<span class="badge" id="nav-badge" hidden></span></button>
     <button data-tab="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>إضافة</button>
     <button data-tab="trips"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>الحجوزات</button>
+    <button data-tab="work"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></svg>شغلي</button>
     <button data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>الإعدادات</button>
   </nav>
 </div>
@@ -255,6 +258,6 @@ details summary{cursor:pointer;font-weight:600;font-size:.85rem}
 })();
 </script>
 
-<script type="module" src="app.js?v=20"></script>
+<script type="module" src="app.js?v=21"></script>
 </body>
 </html>

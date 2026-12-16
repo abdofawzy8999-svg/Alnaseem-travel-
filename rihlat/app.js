@@ -1,3 +1,4 @@
+import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
@@ -103,7 +104,8 @@ function show(id) { ["v-boot", "v-login", "v-wait", "v-app"].forEach(v => $("#" 
 let toastT;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 4500); }
 function setTab(name) {
-  ["queue", "add", "trips", "settings"].forEach(n => { $("#t-" + n).hidden = n !== name; });
+  ["queue", "add", "trips", "work", "settings"].forEach(n => { $("#t-" + n).hidden = n !== name; });
+  if (name === "work") loadWork();
   document.querySelectorAll(".nav button").forEach(b => { if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   $("#scope-box").hidden = !isAdmin || !(name === "queue" || name === "trips");
   scrollTo({ top: 0 });
@@ -205,14 +207,15 @@ const kindOf = t => t.kind || "flight";
 const KIND_NAME = { flight: "طيران", hotel: "فندق", embassy: "سفارة" };
 const KEYS = ["d24", "h4", "arr"];
 const LABELS = {
-  flight: { d24: ["تذكير قبل السفر بـ 24 ساعة", "قبل 24 س"], h4: ["وقت الكاونتر (قبل الإقلاع بـ 4 ساعات)", "الكاونتر"], arr: ["الوصول بالسلامة (لحظة النزول)", "الوصول"] },
+  flight: { d24: ["تذكير برحلة بكرة (10 الصبح اليوم اللي قبلها)", "بكرة"], h4: ["وقت الكاونتر (قبل الإقلاع بـ 4 ساعات)", "الكاونتر"], arr: ["الوصول بالسلامة (لحظة النزول)", "الوصول"] },
   hotel: { d24: ["تذكير الفندق قبلها بيوم", "قبل 24 س"], h4: ["ميعاد دخول الفندق (قبلها بـ 4 ساعات)", "الدخول"], arr: ["الخروج من الفندق", "الخروج"] },
   embassy: { d24: ["تذكير ميعاد السفارة قبلها بيوم", "قبل 24 س"], h4: ["ميعاد السفارة بعد 4 ساعات", "قبل 4 س"], arr: ["متابعة بعد الميعاد", "متابعة"] }
 };
 function schedule(t) {
   const k = kindOf(t), start = t.depUtc, end = t.arrUtc || (k === "flight" ? start + 3 * H : start + H);
   const third = k === "hotel" ? end - H : k === "embassy" ? end + H : end;
-  return { d24: { due: start - 24 * H, until: start - 4 * H }, h4: { due: start - 4 * H, until: start }, arr: { due: third, until: third + 30 * H } };
+  const d1 = k === "flight" && t.depDate ? Math.min(d24DueUtc(t), start - 4 * H - 60e3) : start - 24 * H;
+  return { d24: { due: d1, until: start - 4 * H }, h4: { due: start - 4 * H, until: start }, arr: { due: third, until: third + 30 * H } };
 }
 function stateOf(t, k, now) {
   const sc = schedule(t)[k];
@@ -250,7 +253,7 @@ function familyDocs(c) {
   if (c === "family") return ["👨‍👩‍👧 لو مسافرين كعيلة:", "• زوج وزوجة: قسيمة زواج موثقة", "• مع أطفال: شهادة ميلاد موثقة لكل طفل", "• أب أو أم مع الابن: شهادة ميلاد موثقة للابن"];
   return [];
 }
-function msgText(t, k) { return msgBody(t, k).trimEnd() + "\n" + SLOGAN; }
+function msgText(t, k) { if (kindOf(t) === "flight" && t.depDate) return flightMsg(t, k); return msgBody(t, k).trimEnd() + "\n" + SLOGAN; }
 function msgBody(t, k) {
   const first = "أ/ " + ((t.name || "").trim().split(/\s+/)[0] || "");
   const um = t.type === "umrah", kind = kindOf(t);
@@ -323,7 +326,7 @@ function afterEnter() {
   $("#team-box").hidden = !isAdmin;
   if (isAdmin) watchTeam();
   const startTab = (location.hash || "#queue").slice(1);
-  setTab(["queue", "add", "trips", "settings"].includes(startTab) ? startTab : "queue");
+  setTab(["queue", "add", "trips", "work", "settings"].includes(startTab) ? startTab : "queue");
   setupPushUi();
   setupInstallUi();
 }
@@ -550,6 +553,7 @@ async function removeTrip(t) {
   try {
     const b = F.writeBatch(db); b.delete(F.doc(db, "trips", t.id));
     const ids = t.ticketIds || (t.ticketId ? [t.ticketId] : []);
+    if (t.opId) { toast("الحجز ده جاي من سيستم الحسابات — امسحه أو عدّله من العملية " + (t.opNo || "")); return; }
     ids.forEach(id => { if (!trips.some(x => x.id !== t.id && (x.ticketIds || []).includes(id))) b.delete(F.doc(db, "tickets", id)); });
     await b.commit(); toast("اتحذف");
   } catch (_) { toast("الحذف ماتمّش"); }
@@ -570,8 +574,8 @@ async function showTickets(btn, ids) {
   if (box.innerHTML) { box.innerHTML = ""; btn.textContent = "الصور"; return; }
   btn.textContent = "بنحمّل…";
   try {
-    const docs = await Promise.all(ids.map(id => F.getDoc(F.doc(db, "tickets", id))));
-    box.innerHTML = docs.filter(s => s.exists()).map(s => `<img class="ticket-img" alt="صورة الحجز" src="${esc(s.data().data)}" style="margin-top:6px">`).join("") || `<div class="small muted">الصور مش موجودة</div>`;
+    const docs = await Promise.all(ids.map(id => id.startsWith("acc:") ? F.getDoc(F.doc(db, "accFiles", id.slice(4))) : F.getDoc(F.doc(db, "tickets", id))));
+    box.innerHTML = docs.filter(s => s.exists()).map(s => `<img class="ticket-img" alt="صورة الحجز" src="${esc(s.data().data)}" style="margin-top:6px">`.replace(/^<img class="ticket-img" alt="صورة الحجز" src="(data:application\/pdf[^"]*)"[^>]*>$/, '<a class="btn" href="$1" download="ticket.pdf" style="margin-top:6px">📄 ملف التذكرة PDF</a>')).join("") || `<div class="small muted">الصور مش موجودة</div>`;
     btn.textContent = "إخفاء الصور";
   } catch (_) { btn.textContent = "الصور"; toast("الصور ماتحمّلتش"); }
 }
@@ -585,7 +589,7 @@ function render() {
   const view = trips.filter(inScope);
   const mine = trips.filter(t => (t.createdBy || ADMIN) === myEmail);
   const items = [];
-  view.forEach(t => KEYS.forEach(k => { const s = stateOf(t, k, now); if (s === "due" || (s === "late" && now - schedule(t)[k].until < 48 * H)) items.push({ t, k, s, due: schedule(t)[k].due }); }));
+  view.filter(t => !(t.check && t.check.changed && !t.check.resolved)).forEach(t => KEYS.forEach(k => { const s = stateOf(t, k, now); if (s === "due" || (s === "late" && now - schedule(t)[k].until < 48 * H)) items.push({ t, k, s, due: schedule(t)[k].due }); }));
   items.sort((a, b) => a.due - b.due);
   const myDue = mine.reduce((n, t) => n + KEYS.filter(k => { const st = stateOf(t, k, now); return st === "due" || (st === "late" && now - schedule(t)[k].until < 48 * H); }).length, 0);
   $("#stats").innerHTML = `<span class="chip">${view.filter(t => t.depUtc > now).length} حجز جاي</span>`;
@@ -626,7 +630,7 @@ function render() {
       return `<span class="dot ${s === "wait" ? "" : s}"${s === "sent" ? ` data-undo="${t.id}" data-k="${k}" title="اضغط لو اتسجّلت غلط"` : ""}>${LABELS[kind][k][1]}: ${lbl}</span>`; }).join("");
     const when = kind === "flight" ? `إقلاع ${fmtTime(t.depUtc)}${t.arrUtc ? " · وصول " + fmtFull(t.arrUtc) : ""}` : kind === "hotel" ? `دخول ${fmtFull(t.depUtc)}${t.arrUtc ? " · خروج " + fmtFull(t.arrUtc) : ""}` : `الميعاد ${fmtTime(t.depUtc)}`;
     const chk = kind === "flight" && checking.has(t.id) ? `<span class="small muted">⏳ بنتأكد من الرحلة على النت…</span>` : kind === "flight" && t.check ? (t.check.changed ? (t.check.resolved ? `<span class="ok-badge">✓ اتعدّل بعد الفحص</span>` : `<span class="dot late">⚠️ فيه تغيير</span>`) : t.check.found ? `<span class="ok-badge">✓ اتفحصت قبلها بيوم ومفيش تغيير</span>` : `<span class="small muted">الفحص مالقاش بيانات للرحلة</span>`) : "";
-    const ids = t.ticketIds || (t.ticketId ? [t.ticketId] : []);
+    const ids = [...(t.ticketIds || (t.ticketId ? [t.ticketId] : [])), ...(t.accFileIds || []).map(x => "acc:" + x)];
     return `<div class="trip">
       <div class="route">${esc(t.name)} <span class="kind">${KIND_NAME[kind]}</span> · ${esc(titleOf(t))}</div>
       <div class="small muted">${when}${t.type === "umrah" ? " · عمرة" : ""}${t.ref || t.pnr ? ` · <span class="mono">${esc(t.ref || t.pnr)}</span>` : ""}</div>
@@ -773,3 +777,47 @@ document.addEventListener("click", async e => {
   if (!b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "متأكد؟"; return; }
   try { await F.deleteDoc(F.doc(db, "team", b.dataset.rmTeam)); } catch (_) { toast("ماتشالش"); }
 });
+
+/* ---------------- my work (from the accounting system) ---------------- */
+const OP_TYPES = { ticket: "تذكرة طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة الإمارات", umvisa: "تأشيرة عمرة", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "صرافة", other: "أخرى", shop: "زيادة / عجز" };
+const TIERS = [[25000, 25], [20000, 20], [15000, 15], [10000, 10], [5000, 5]];
+const nf = v => (Math.round((+v || 0) * 100) / 100).toLocaleString("en-US");
+let workMonth = new Date(Date.now() + 2 * H).toISOString().slice(0, 7), workUnsub = null, workOps = [], workStaff = null;
+async function loadWork() {
+  const box = $("#work-box"); if (!box) return;
+  if (!workUnsub) {
+    box.innerHTML = `<div class="empty">بنحمّل شغلك…</div>`;
+    try {
+      const st = await F.getDocs(F.query(F.collection(db, "staff"), F.where("email", "==", auth.currentUser.email)));
+      workStaff = st.docs[0] ? Object.assign({ id: st.docs[0].id }, st.docs[0].data()) : null;
+    } catch (_) { workStaff = null; }
+    workUnsub = F.onSnapshot(F.query(F.collection(db, "ops"), F.where("staffEmails", "array-contains", myEmail)), snap => {
+      workOps = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(o => !o._del); drawWork();
+    }, err => { console.warn(err); box.innerHTML = `<div class="empty">حسابك لسه مش مربوط بموظف في سيستم الحسابات. اطلب من الإدارة تكتب إيميلك (${esc(myEmail)}) في بيانات الموظف.</div>`; });
+  } else drawWork();
+}
+function drawWork() {
+  const box = $("#work-box"); if (!box) return;
+  const sid = workStaff && workStaff.id;
+  const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + (+x.amount || 0), 0);
+  const inMonth = o => o.status === "closed" ? (o.closedDate || o.date || "").slice(0, 7) === workMonth : (o.date || "").slice(0, 7) <= workMonth;
+  const list = workOps.filter(inMonth).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
+  const done = list.filter(o => o.status === "closed").reduce((a, o) => a + mine(o), 0);
+  const exp = list.filter(o => o.status !== "closed").reduce((a, o) => a + mine(o), 0);
+  const sc = workStaff && workStaff.scheme, pct = sc === "owner" ? 0 : sc === "flat" ? (+workStaff.flatRate || 0) : ((TIERS.find(([t]) => done >= t) || [0, 0])[1]);
+  const next = sc === "tier" || !sc ? TIERS.slice().reverse().find(([t]) => done < t) : null;
+  const months = [...new Set([workMonth, ...workOps.map(o => (o.closedDate || o.date || "").slice(0, 7)).filter(Boolean)])].sort().reverse();
+  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h2>شغلي${workStaff ? " — " + esc(workStaff.name) : ""}</h2>
+      <select id="work-m" style="width:auto">${months.map(m => `<option ${m === workMonth ? "selected" : ""}>${m}</option>`).join("")}</select></div>
+    <div class="fields" style="margin:10px 0">
+      <div class="panel" style="padding:10px"><div class="small muted">ربحي في العمليات المقفولة</div><b style="font-size:1.3rem">${nf(done)} ج</b></div>
+      <div class="panel" style="padding:10px"><div class="small muted">عمولتي المتوقعة${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.3rem">${nf(done * pct / 100)} ج</b>${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج وتوصل ${next[1]}%</div>` : ""}</div>
+      <div class="panel" style="padding:10px"><div class="small muted">عمليات مفتوحة (ربح متوقع)</div><b>${nf(exp)} ج</b></div>
+      <div class="panel" style="padding:10px"><div class="small muted">عدد العمليات</div><b>${list.length}</b></div>
+    </div>
+    <p class="small muted">الأرقام تقديرية. العمولة النهائية والمكافآت والخصومات بتتحسب في قفلة الشهر من سيستم الحسابات.</p>
+    ${list.length ? list.map(o => `<div class="trip"><div class="route">${esc(o.no || "")} · ${esc(OP_TYPES[o.type] || o.type || "")} · ${esc(o.custName || (o.details && o.details.pax) || "")}</div>
+      <div class="small muted">${esc(o.date || "")}${o.details && o.details.pnr ? ` · <span class="mono">${esc(o.details.pnr)}</span>` : ""}${o.details && o.details.route ? " · " + esc(o.details.route) : ""} · ${o.status === "closed" ? "مقفولة ✓" : "مفتوحة"}</div>
+      <div class="small">نصيبي: <b>${nf(mine(o))} ج</b></div></div>`).join("") : `<div class="empty">مفيش عمليات في الشهر ده.</div>`}`;
+  $("#work-m").onchange = e => { workMonth = e.target.value; drawWork(); };
+}
