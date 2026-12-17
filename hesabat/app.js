@@ -2037,7 +2037,7 @@ function staffModal(st = {}) {
       if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("الإيميل مش صحيح");
       const id = st.id || api.newId("staff");
       const data = { name, email, salary: num($("#ss", m).value), scheme: $("#sk", m).value, flatRate: num($("#sf", m).value), off: $("#so", m).checked, order: st.order ?? 50, createdAt: st.createdAt || Date.now() };
-      const W = [{ col: "staff", id, data }];
+      const W = [{ col: "staff", id, data, merge: true }]; // merge: keep accId / custodyIds / adj that this form does not show
       if (email && S.email === OWNER) W.push({ col: "team", id: email, data: { name, addedAt: Date.now(), by: S.email }, merge: true });
       const old = (st.email || "").toLowerCase();
       if (old && old !== email) { const u = S.users.find(x => x.id === old); if (u?.role === "staff") W.push({ col: "accUsers", id: old, del: true }); }
