@@ -816,8 +816,63 @@ function drawWork() {
       <div class="panel" style="padding:10px"><div class="small muted">عدد العمليات</div><b>${list.length}</b></div>
     </div>
     <p class="small muted">الأرقام تقديرية. العمولة النهائية والمكافآت والخصومات بتتحسب في قفلة الشهر من سيستم الحسابات.</p>
-    ${list.length ? list.map(o => `<div class="trip"><div class="route">${esc(o.no || "")} · ${esc(OP_TYPES[o.type] || o.type || "")} · ${esc(o.custName || (o.details && o.details.pax) || "")}</div>
+    ${list.length ? list.map(o => `<div class="trip" data-op="${esc(o.id)}" style="cursor:pointer"><div class="route">${esc(o.no || "")} · ${esc(OP_TYPES[o.type] || o.type || "")} · ${esc(o.custName || (o.details && o.details.pax) || "")}</div>
       <div class="small muted">${esc(o.date || "")}${o.details && o.details.pnr ? ` · <span class="mono">${esc(o.details.pnr)}</span>` : ""}${o.details && o.details.route ? " · " + esc(o.details.route) : ""} · ${o.status === "closed" ? "مقفولة ✓" : "مفتوحة"}</div>
-      <div class="small">نصيبي: <b>${nf(mine(o))} ج</b></div></div>`).join("") : `<div class="empty">مفيش عمليات في الشهر ده.</div>`}`;
+      <div class="small" style="display:flex;justify-content:space-between"><span>نصيبي: <b>${nf(mine(o))} ج</b></span><span class="muted">${openOp === o.id ? "▲ إخفاء" : "▼ التفاصيل"}</span></div>
+      ${openOp === o.id ? opDetails(o, mine(o)) : ""}</div>`).join("") : `<div class="empty">مفيش عمليات في الشهر ده.</div>`}`;
   $("#work-m").onchange = e => { workMonth = e.target.value; drawWork(); };
+  box.querySelectorAll("[data-op]").forEach(el => el.onclick = e => {
+    if (e.target.closest("a")) return;
+    openOp = openOp === el.dataset.op ? null : el.dataset.op; drawWork();
+    const again = box.querySelector(`[data-op="${CSS.escape(el.dataset.op)}"]`); if (again && openOp) again.scrollIntoView({ block: "nearest" });
+  });
+  box.querySelectorAll("[data-inv]").forEach(b => b.onclick = e => { e.stopPropagation(); const o = workOps.find(x => x.id === b.dataset.inv); if (o) printInvoice(o); });
+}
+let openOp = null;
+const DET_LBL = { pax: "المسافر / العميل", mobile: "الموبايل", pnr: "PNR", airline: "شركة الطيران", route: "المسار", travelDate: "تاريخ السفر", returnDate: "تاريخ العودة", hotel: "الفندق", city: "المدينة", checkIn: "الدخول", checkOut: "الخروج", nights: "الليالي", rooms: "الغرف", passport: "الباسبور", visaNo: "رقم التأشيرة", count: "العدد", program: "البرنامج", note: "ملاحظة" };
+function opDetails(o, myShare) {
+  const c = o.calc || {}, d = o.details || {};
+  const row = (k, v) => v === undefined || v === null || v === "" ? "" : `<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.06)"><span class="muted">${k}</span><b style="text-align:left">${v}</b></div>`;
+  const money = v => v === undefined ? undefined : nf(v) + " ج";
+  const dets = Object.entries(d).filter(([k, v]) => v !== "" && v !== null && typeof v !== "object").map(([k, v]) => row(esc(DET_LBL[k] || k), esc(String(v)))).join("");
+  const shares = "";
+  return `<div class="panel" style="margin-top:8px;padding:10px" onclick="event.stopPropagation()">
+    ${row("رقم القيد", esc(o.no || ""))}${row("النوع", esc(OP_TYPES[o.type] || o.type || ""))}${row("العميل", esc(o.custName || ""))}${row("الموظف", esc(o.staffName || ""))}
+    ${row("التاريخ", esc(o.date || ""))}${row("الحالة", o.status === "closed" ? "مقفولة ✓" + (o.closedDate ? " · " + esc(o.closedDate) : "") : "مفتوحة")}
+    ${row("البيع", money(c.saleE))}${row("التكلفة", money(c.costE))}${c.commT ? row("عمولات خارجية", money(c.commT)) : ""}${row("صافي ربح العملية", money(c.net))}${row("نصيبي", nf(myShare) + " ج")}
+    ${shares ? row("تقسيم الربح", shares) : ""}${dets}${o.note ? row("ملاحظة", esc(o.note)) : ""}
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button class="btn primary" style="flex:1" data-inv="${esc(o.id)}">🧾 إصدار فاتورة</button>
+      <a class="btn" style="flex:1" href="../hesabat/#/op/${encodeURIComponent(o.id)}" target="_blank" rel="noopener">افتح في سيستم الحسابات</a></div></div>`;
+}
+/* invoice for the customer — printable / save as PDF from the phone */
+function printInvoice(o) {
+  const d = o.details || {}, CURN = { EGP: "جنيه", SAR: "ريال" };
+  const mineLines = (o.sales || []).filter(l => !o.customer || l.acc === o.customer);
+  const lines = mineLines.length ? mineLines : [{ note: OP_TYPES[o.type] || "", cur: "EGP", amount: (o.calc && o.calc.saleE) || 0 }];
+  const tot = {}, paid = {};
+  lines.forEach(l => tot[l.cur || "EGP"] = (tot[l.cur || "EGP"] || 0) + (+l.amount || 0));
+  (o.pays || []).filter(p => !o.customer || p.from === o.customer).forEach(p => paid[p.cur || "EGP"] = (paid[p.cur || "EGP"] || 0) + (+p.amount || 0));
+  const curs = [...new Set([...Object.keys(tot), ...Object.keys(paid)])];
+  const detRows = Object.entries(d).filter(([k, v]) => v !== "" && v !== null && typeof v !== "object" && k !== "note").map(([k, v]) => `<tr><th>${esc(DET_LBL[k] || k)}</th><td>${esc(String(v))}</td></tr>`).join("");
+  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فاتورة ${esc(o.no || "")}</title>
+  <style>body{font-family:Tahoma,Arial,sans-serif;color:#0b1e60;margin:0;padding:24px;background:#fff}.rc{max-width:720px;margin:auto}
+  .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #ff7f11;padding-bottom:10px}.hd img{height:70px}
+  h1{text-align:center;margin:16px 0;font-size:26px}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #d5dbef;padding:8px;text-align:right;font-size:15px}
+  th{background:#f1f4fb;width:35%}.tot td{font-weight:bold;background:#fff2e6}.n{direction:ltr;unicode-bidi:embed}
+  .sig{display:flex;justify-content:space-between;margin-top:40px}.sig div{border-top:1px solid #999;width:40%;text-align:center;padding-top:6px}
+  .ft{margin-top:24px;text-align:center;font-size:12px;color:#666}.pb{display:block;margin:16px auto;padding:12px 24px;font-size:16px;background:#ff7f11;color:#fff;border:0;border-radius:8px}
+  @media print{.pb{display:none}body{padding:0}}</style></head><body><div class="rc">
+  <div class="hd"><img src="${location.origin}/Alnaseem-travel-/hesabat/logo.png" alt=""><div style="text-align:left"><b>رقم: <span class="n">${esc(o.no || "")}</span></b><br>التاريخ: <span class="n">${esc(o.date || "")}</span></div></div>
+  <h1>فاتورة</h1>
+  <table><tr><th>العميل</th><td>${esc(o.custName || d.pax || "")}</td></tr>${d.mobile ? `<tr><th>الموبايل</th><td class="n">${esc(d.mobile)}</td></tr>` : ""}<tr><th>الخدمة</th><td>${esc(OP_TYPES[o.type] || o.type || "")}</td></tr>${detRows}</table>
+  <table><tr><th>البيان</th><th>العملة</th><th>المبلغ</th></tr>${lines.map(l => `<tr><td>${esc(l.note || OP_TYPES[o.type] || "")}</td><td>${CURN[l.cur || "EGP"] || l.cur}</td><td class="n">${nf(l.amount)}</td></tr>`).join("")}
+  ${curs.map(c => `<tr class="tot"><td>الإجمالي (${CURN[c] || c})</td><td></td><td class="n">${nf(tot[c] || 0)}</td></tr><tr><td>المدفوع (${CURN[c] || c})</td><td></td><td class="n">${nf(paid[c] || 0)}</td></tr><tr class="tot"><td>${(tot[c] || 0) - (paid[c] || 0) < 0 ? "رصيد للعميل" : "المتبقي"} (${CURN[c] || c})</td><td></td><td class="n">${nf(Math.abs((tot[c] || 0) - (paid[c] || 0)))}</td></tr>`).join("")}</table>
+  ${o.note ? `<p>ملاحظات: ${esc(o.note)}</p>` : ""}
+  <div class="sig"><div>توقيع العميل</div><div>توقيع المسؤول / الختم</div></div>
+  <div class="ft">النسيم - إبتاح ترافيل – فرع مدينة نصر · 01021762000<br>مكرم عبيد – أمام حديقة الطفل – عمارة 58 الدور التاني</div>
+  <button class="pb" onclick="print()">🖨️ طباعة / حفظ PDF</button></div></body></html>`;
+  const w = window.open("", "_blank");
+  if (!w) { toast("افتح السماح بالنوافذ المنبثقة عشان تطلع الفاتورة"); return; }
+  w.document.open(); w.document.write(html); w.document.close();
 }
