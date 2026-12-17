@@ -829,7 +829,7 @@ function drawWork() {
   box.querySelectorAll("[data-inv]").forEach(b => b.onclick = e => { e.stopPropagation(); const o = workOps.find(x => x.id === b.dataset.inv); if (o) printInvoice(o); });
 }
 let openOp = null;
-const DET_LBL = { pax: "المسافر / العميل", mobile: "الموبايل", pnr: "PNR", airline: "شركة الطيران", route: "المسار", travelDate: "تاريخ السفر", returnDate: "تاريخ العودة", hotel: "الفندق", city: "المدينة", checkIn: "الدخول", checkOut: "الخروج", nights: "الليالي", rooms: "الغرف", passport: "الباسبور", visaNo: "رقم التأشيرة", count: "العدد", program: "البرنامج", note: "ملاحظة" };
+const DET_LBL = { pax: "المسافر / العميل", mobile: "الموبايل", pnr: "PNR", airline: "شركة الطيران", route: "المسار", travelDate: "تاريخ السفر", returnDate: "تاريخ العودة", hotel: "الفندق", city: "المدينة", checkIn: "الدخول", checkOut: "الخروج", nights: "الليالي", rooms: "الغرف", passport: "الباسبور", visaNo: "رقم التأشيرة", count: "العدد", program: "البرنامج", note: "ملاحظة", desc: "الوصف", ref: "المرجع", flight: "رقم الرحلة", bag: "الشنط", terminal: "المبنى" };
 function opDetails(o, myShare) {
   const c = o.calc || {}, d = o.details || {};
   const row = (k, v) => v === undefined || v === null || v === "" ? "" : `<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.06)"><span class="muted">${k}</span><b style="text-align:left">${v}</b></div>`;
@@ -854,7 +854,7 @@ function printInvoice(o) {
   lines.forEach(l => tot[l.cur || "EGP"] = (tot[l.cur || "EGP"] || 0) + (+l.amount || 0));
   (o.pays || []).filter(p => !o.customer || p.from === o.customer).forEach(p => paid[p.cur || "EGP"] = (paid[p.cur || "EGP"] || 0) + (+p.amount || 0));
   const curs = [...new Set([...Object.keys(tot), ...Object.keys(paid)])];
-  const detRows = Object.entries(d).filter(([k, v]) => v !== "" && v !== null && typeof v !== "object" && k !== "note").map(([k, v]) => `<tr><th>${esc(DET_LBL[k] || k)}</th><td>${esc(String(v))}</td></tr>`).join("");
+  const detRows = Object.entries(d).filter(([k, v]) => v !== "" && v !== null && typeof v !== "object" && k !== "note" && k !== "mobile" && !(k === "pax" && v === (o.custName || ""))).map(([k, v]) => `<tr><th>${esc(DET_LBL[k] || k)}</th><td>${esc(String(v))}</td></tr>`).join("");
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فاتورة ${esc(o.no || "")}</title>
   <style>body{font-family:Tahoma,Arial,sans-serif;color:#0b1e60;margin:0;padding:24px;background:#fff}.rc{max-width:720px;margin:auto}
   .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #ff7f11;padding-bottom:10px}.hd img{height:70px}
