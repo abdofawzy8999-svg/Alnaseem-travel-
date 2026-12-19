@@ -782,52 +782,91 @@ document.addEventListener("click", async e => {
 const OP_TYPES = { ticket: "تذكرة طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة الإمارات", umvisa: "تأشيرة عمرة", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "صرافة", other: "أخرى", shop: "زيادة / عجز" };
 const TIERS = [[25000, 25], [20000, 20], [15000, 15], [10000, 10], [5000, 5]];
 const nf = v => (Math.round((+v || 0) * 100) / 100).toLocaleString("en-US");
-let workMonth = new Date(Date.now() + 2 * H).toISOString().slice(0, 7), workUnsub = null, workOps = [], workStaff = null;
+let workMonth = new Date(Date.now() + 2 * H).toISOString().slice(0, 7), workUnsub = null, workOps = [], workStaff = null, allStaff = [], workWho = "";
+// same as the accounting system: everything from the system start (end of Nov 2026) until 31 Dec counts as December 2026
+const mOf = d => { const m = (d || "").slice(0, 7); return m && m < "2026-12" ? "2026-12" : m; };
 async function loadWork() {
   const box = $("#work-box"); if (!box) return;
   if (!workUnsub) {
-    box.innerHTML = `<div class="empty">بنحمّل شغلك…</div>`;
+    box.innerHTML = `<div class="empty">بنحمّل الشغل…</div>`;
+    workWho = workWho || myEmail;
     try {
-      const st = await F.getDocs(F.query(F.collection(db, "staff"), F.where("email", "==", auth.currentUser.email)));
-      workStaff = st.docs[0] ? Object.assign({ id: st.docs[0].id }, st.docs[0].data()) : null;
+      if (isAdmin) {
+        const st = await F.getDocs(F.collection(db, "staff"));
+        allStaff = st.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(s => !s._del && !s.off).sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
+        workStaff = allStaff.find(s => (s.email || "").toLowerCase() === myEmail) || null;
+      } else {
+        const st = await F.getDocs(F.query(F.collection(db, "staff"), F.where("email", "==", auth.currentUser.email)));
+        workStaff = st.docs[0] ? Object.assign({ id: st.docs[0].id }, st.docs[0].data()) : null;
+      }
     } catch (_) { workStaff = null; }
-    workUnsub = F.onSnapshot(F.query(F.collection(db, "ops"), F.where("staffEmails", "array-contains", myEmail)), snap => {
+    const q = isAdmin ? F.collection(db, "ops") : F.query(F.collection(db, "ops"), F.where("staffEmails", "array-contains", myEmail));
+    workUnsub = F.onSnapshot(q, snap => {
       workOps = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(o => !o._del); drawWork();
     }, err => { console.warn(err); box.innerHTML = `<div class="empty">حسابك لسه مش مربوط بموظف في سيستم الحسابات. اطلب من الإدارة تكتب إيميلك (${esc(myEmail)}) في بيانات الموظف.</div>`; });
   } else drawWork();
 }
-function drawWork() {
-  const box = $("#work-box"); if (!box) return;
-  const sid = workStaff && workStaff.id;
+// one person's numbers for the selected month
+function workCalc(st, ops, own = false) {
+  const sid = st && st.id;
   const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + (+x.amount || 0), 0);
-  // same as the accounting system: everything from the system start (end of Nov 2026) until 31 Dec counts as December 2026
-  const mOf = d => { const m = (d || "").slice(0, 7); return m && m < "2026-12" ? "2026-12" : m; };
   const inMonth = o => o.status === "closed" ? mOf(o.closedDate || o.date) === workMonth : mOf(o.date) <= workMonth;
-  const list = workOps.filter(inMonth).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
+  const list = ops.filter(o => (own || !sid || (o.shares || []).some(x => x.sid === sid) || o.staffId === sid) && inMonth(o)).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
   const done = list.filter(o => o.status === "closed").reduce((a, o) => a + mine(o), 0);
   const exp = list.filter(o => o.status !== "closed").reduce((a, o) => a + mine(o), 0);
-  const sc = workStaff && workStaff.scheme, pct = sc === "owner" ? 0 : sc === "flat" ? (+workStaff.flatRate || 0) : ((TIERS.find(([t]) => done >= t) || [0, 0])[1]);
+  const sc = st && st.scheme, pct = sc === "owner" ? 0 : sc === "flat" ? (+st.flatRate || 0) : ((TIERS.find(([t]) => done >= t) || [0, 0])[1]);
   const next = sc === "tier" || !sc ? TIERS.slice().reverse().find(([t]) => done < t) : null;
-  const salary = +(workStaff && workStaff.salary) || 0, comm = Math.round(done * pct) / 100;
-  const adjList = ((workStaff && workStaff.adj) || []).filter(a => a && a.m === workMonth);
+  const salary = +(st && st.salary) || 0, comm = Math.round(done * pct) / 100;
+  const adjList = ((st && st.adj) || []).filter(a => a && a.m === workMonth);
   const adjSum = adjList.reduce((s, a) => s + (+a.amount || 0), 0), total = salary + comm + adjSum;
-  const months = [...new Set([workMonth,...workOps.map(o => mOf(o.closedDate || o.date)).filter(Boolean)])].sort().reverse();
-  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h2>شغلي${workStaff ? " — " + esc(workStaff.name) : ""}</h2>
-      <select id="work-m" style="width:auto">${months.map(m => `<option value="${m}" ${m === workMonth ? "selected" : ""}>${m}${m === "2026-12" ? " (من أول السيستم)" : ""}</option>`).join("")}</select></div>
+  return { mine, list, done, exp, pct, next, salary, comm, adjList, adjSum, total };
+}
+function drawWork() {
+  const box = $("#work-box"); if (!box) return;
+  const months = [...new Set([workMonth, ...workOps.map(o => mOf(o.closedDate || o.date)).filter(Boolean)])].sort().reverse();
+  const monthSel = `<select id="work-m" style="width:auto">${months.map(m => `<option value="${m}" ${m === workMonth ? "selected" : ""}>${m}${m === "2026-12" ? " (من أول السيستم)" : ""}</option>`).join("")}</select>`;
+  const whoSel = isAdmin && allStaff.length ? `<select id="work-who" style="width:auto">
+      <option value="${esc(myEmail)}" ${workWho === myEmail ? "selected" : ""}>شغلي أنا</option>
+      <option value="all" ${workWho === "all" ? "selected" : ""}>👥 كل الموظفين (ملخص)</option>
+      ${allStaff.filter(s => (s.email || "").toLowerCase() !== myEmail).map(s => `<option value="staff:${esc(s.id)}" ${workWho === "staff:" + s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : "";
+  const bind = () => {
+    $("#work-m").onchange = e => { workMonth = e.target.value; drawWork(); };
+    const w = $("#work-who"); if (w) w.onchange = e => { workWho = e.target.value; openOp = null; drawWork(); };
+  };
+  // owner: summary of everyone
+  if (isAdmin && workWho === "all") {
+    const rows = allStaff.map(s => ({ s, r: workCalc(s, workOps) }));
+    const sum = k => rows.reduce((a, x) => a + x.r[k], 0);
+    box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>شغل الموظفين</h2><div class="row" style="gap:6px">${whoSel}${monthSel}</div></div>
+      ${rows.map(({ s, r }) => `<div class="trip" data-who="staff:${esc(s.id)}" style="cursor:pointer">
+        <div class="route" style="display:flex;justify-content:space-between"><span>${esc(s.name)}</span><span>${nf(r.total)} ج</span></div>
+        <div class="small muted">المرتب ${nf(r.salary)} · العمولة ${nf(r.comm)}${r.pct ? ` (${r.pct}%)` : ""}${r.adjList.length ? ` · مكافآت/خصومات ${nf(r.adjSum)}` : ""}</div>
+        <div class="small muted">ربح العمليات المقفولة ${nf(r.done)} · مفتوح ${nf(r.exp)} · ${r.list.length} عملية</div></div>`).join("")}
+      <div class="panel" style="padding:10px;margin-top:8px"><div class="small muted">إجمالي المستحق للموظفين (مرتبات + عمولات ± مكافآت وخصومات)</div><b style="font-size:1.3rem">${nf(sum("total"))} ج</b></div>
+      <p class="small muted">دوس على أي موظف عشان تشوف عملياته. الأرقام تقديرية، والنهائي من قفلة الشهر في سيستم الحسابات.</p>`;
+    bind();
+    box.querySelectorAll("[data-who]").forEach(el => el.onclick = () => { workWho = el.dataset.who; openOp = null; drawWork(); });
+    return;
+  }
+  const st = isAdmin && workWho.startsWith("staff:") ? allStaff.find(s => "staff:" + s.id === workWho) : workStaff;
+  const ops = isAdmin ? workOps.filter(o => !st || (o.shares || []).some(x => x.sid === st.id) || o.staffId === st.id) : workOps;
+  const me = st === workStaff;
+  const { mine, list, done, exp, pct, next, salary, comm, adjList, adjSum, total } = workCalc(st, ops, !isAdmin);
+  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>${me ? "شغلي" : "شغل"}${st ? " — " + esc(st.name) : ""}</h2><div class="row" style="gap:6px">${whoSel}${monthSel}</div></div>
     <div class="fields" style="margin:10px 0">
       <div class="panel" style="padding:10px"><div class="small muted">المرتب الثابت</div><b style="font-size:1.2rem">${nf(salary)} ج</b></div>
-      <div class="panel" style="padding:10px"><div class="small muted">عمولتي${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.2rem">${nf(comm)} ج</b>${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج ربح وتوصل ${next[1]}%</div>` : ""}</div>
+      <div class="panel" style="padding:10px"><div class="small muted">${me ? "عمولتي" : "العمولة"}${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.2rem">${nf(comm)} ج</b>${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج ربح وتوصل ${next[1]}%</div>` : ""}</div>
       ${adjList.length ? `<div class="panel" style="padding:10px"><div class="small muted">مكافآت / خصومات</div><b style="font-size:1.2rem;color:${adjSum < 0 ? "#ff6b6b" : "inherit"}">${adjSum > 0 ? "+" : ""}${nf(adjSum)} ج</b>${adjList.map(a => `<div class="small muted">${esc(a.note || "")}: ${nf(a.amount)}</div>`).join("")}</div>` : ""}
       <div class="panel" style="padding:10px;border-color:var(--accent)"><div class="small muted">الإجمالي المستحق (مرتب + عمولة${adjList.length ? " ± مكافآت وخصومات" : ""})</div><b style="font-size:1.4rem">${nf(total)} ج</b></div>
-      <div class="panel" style="padding:10px"><div class="small muted">عمليات مفتوحة (نصيبي المتوقع)</div><b>${nf(exp)} ج</b></div>
+      <div class="panel" style="padding:10px"><div class="small muted">عمليات مفتوحة (${me ? "نصيبي" : "نصيبه"} المتوقع)</div><b>${nf(exp)} ج</b></div>
       <div class="panel" style="padding:10px"><div class="small muted">عدد العمليات</div><b>${list.length}</b></div>
     </div>
     <p class="small muted">الأرقام تقديرية، والمستحق النهائي بيتحسب في قفلة الشهر من سيستم الحسابات.</p>
     ${list.length ? list.map(o => `<div class="trip" data-op="${esc(o.id)}" style="cursor:pointer"><div class="route">${esc(o.no || "")} · ${esc(OP_TYPES[o.type] || o.type || "")} · ${esc(o.custName || (o.details && o.details.pax) || "")}</div>
       <div class="small muted">${esc(o.date || "")}${o.details && o.details.pnr ? ` · <span class="mono">${esc(o.details.pnr)}</span>` : ""}${o.details && o.details.route ? " · " + esc(o.details.route) : ""} · ${o.status === "closed" ? "مقفولة ✓" : "مفتوحة"}</div>
-      <div class="small" style="display:flex;justify-content:space-between"><span>نصيبي: <b>${nf(mine(o))} ج</b></span><span class="muted">${openOp === o.id ? "▲ إخفاء" : "▼ التفاصيل"}</span></div>
+      <div class="small" style="display:flex;justify-content:space-between"><span>${me ? "نصيبي" : "نصيبه"}: <b>${nf(mine(o))} ج</b></span><span class="muted">${openOp === o.id ? "▲ إخفاء" : "▼ التفاصيل"}</span></div>
       ${openOp === o.id ? opDetails(o, mine(o)) : ""}</div>`).join("") : `<div class="empty">مفيش عمليات في الشهر ده.</div>`}`;
-  $("#work-m").onchange = e => { workMonth = e.target.value; drawWork(); };
+  bind();
   box.querySelectorAll("[data-op]").forEach(el => el.onclick = e => {
     if (e.target.closest("a")) return;
     openOp = openOp === el.dataset.op ? null : el.dataset.op; drawWork();
