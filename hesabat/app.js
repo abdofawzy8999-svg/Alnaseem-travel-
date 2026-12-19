@@ -1967,14 +1967,16 @@ function shAmt(o, sh) {
 }
 function payroll(m, ops = S.ops, staff = S.staff || []) {
   const rows = staff.filter(x => !x.off).sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map(st => {
-    let done = 0, exp = 0, n = 0, direct = 0;
+    let done = 0, exp = 0, n = 0, direct = 0, gains = 0;
     ops.forEach(o => (o.shares || []).forEach(sh => {
       if (sh.sid !== st.id) return;
-      if (o.status === "closed" && monthOf(o.closedDate || o.date) === m) { if (directFixed(o, sh)) direct += sh.amount; else done += shAmt(o, sh); n++; }
+      if (o.status === "closed" && monthOf(o.closedDate || o.date) === m) { if (directFixed(o, sh)) direct += sh.amount; else { const v = shAmt(o, sh); done += v; if (v > 0) gains += v; } n++; }
       else if (o.status !== "closed") exp += shAmt(o, sh);
     }));
-    const pct = st.scheme === "owner" ? 0 : st.scheme === "flat" ? num(st.flatRate) : tierPct(done);
-    const comm = r2(Math.max(0, done) * pct / 100 + direct), salary = num(st.salary);
+    // losses count exactly like profits: commission = net profit × rate, so a net loss gives a negative commission (deducted from what he's owed).
+    // tier rate: from the net profit; if the month is a net loss, the rate of his gross profits that month
+    const pct = st.scheme === "owner" ? 0 : st.scheme === "flat" ? num(st.flatRate) : tierPct(done >= 0 ? done : gains);
+    const comm = r2(done * pct / 100 + direct), salary = num(st.salary);
     const next = st.scheme === "tier" ? TIERS.slice().reverse().find(([t]) => done < t) : null;
     const adjs = (st.adj || []).filter(x => x.m === m), adjT = r2(adjs.reduce((s, x) => s + num(x.amount), 0));
     return { st, done: r2(done), exp: r2(exp), n, pct, comm, direct: r2(direct), salary, adjT, adjs, total: r2(salary + comm + adjT), next };
@@ -2428,7 +2430,7 @@ async function doMonthClose(m, auto) {
       if (r.st.scheme === "owner") continue;
       const a = await staffAcc(r.st, "partner", " (موظف)");
       if (r.salary) { man(a, "credit", r.salary, "راتب"); man(salE.id, "debit", r.salary, "راتب " + r.st.name); }
-      if (r.comm) { man(a, "credit", r.comm, `كوميشن ${r.pct}% على ${fmt(r.done)}${r.direct ? ` + ${fmt(r.direct)} ثابت تنفيذ تأشيرات` : ""}`); man(salE.id, "debit", r.comm, "كوميشن " + r.st.name); }
+      if (r.comm) { man(a, r.comm > 0 ? "credit" : "debit", r.comm, `${r.comm < 0 ? "خصم خسارة " : ""}كوميشن ${r.pct}% على ${fmt(r.done)}${r.direct ? ` + ${fmt(r.direct)} ثابت تنفيذ تأشيرات` : ""}`); man(salE.id, r.comm > 0 ? "debit" : "credit", r.comm, "كوميشن " + r.st.name); }
       if (r.adjT) { const t = r.adjs.map(x => x.note).filter(Boolean).join("، "); man(a, r.adjT > 0 ? "credit" : "debit", r.adjT, (r.adjT > 0 ? "مكافأة" : "خصم") + (t ? ` (${t})` : "")); man(salE.id, r.adjT > 0 ? "debit" : "credit", r.adjT, (r.adjT > 0 ? "مكافأة " : "خصم ") + r.st.name); }
     }
     for (const f of c.fixed) { const x = await ensureAcc(f.name, "supplier"); W.push(...x.W); man(x.id, "credit", f.amount, "مستحق " + f.name); man(fixE.id, "debit", f.amount, f.name); }
