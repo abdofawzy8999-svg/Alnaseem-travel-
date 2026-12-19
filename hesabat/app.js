@@ -1981,6 +1981,21 @@ function payroll(m, ops = S.ops, staff = S.staff || []) {
 }
 const schemeTxt = st => st.scheme === "owner" ? "مدير — راتب + صافي الأرباح" : st.scheme === "flat" ? `عمولة ثابتة ${num(st.flatRate)}%` : "شرائح التارجت";
 
+// owner's own net after the ad / general expenses and his personal expenses (accounts named "مصاريف…")
+function ownerBox(owner, companyNet) {
+  const inM = e => monthOf(e.date) === stM, E = entries().filter(e => e.cur === "EGP" && inM(e));
+  const pers = S.accounts.filter(a => /مصاريف\s*عبد\s*ال?رحمن/.test(a.name || ""));
+  const gen = S.accounts.filter(a => !pers.includes(a) && a.kind !== "expense" && (/^\s*مصاريف\s*$/.test(a.name || "") || /^(مصاريف\s*)?(ال)?[اإ]علان/.test(a.name || "")));
+  const tot = L => r2(E.filter(e => L.some(a => a.id === e.acc)).reduce((s, e) => s + e.amt, 0) + (stM === FIRST_PERIOD ? L.reduce((s, a) => s + num(a.openEGP), 0) : 0));
+  const adsT = r2(E.filter(e => gen.some(a => a.id === e.acc) && /[اإ]علان|ميتا|meta|فيس|tiktok|تيك/i.test(e.text || "")).reduce((s, e) => s + e.amt, 0));
+  const genT = tot(gen), persT = tot(pers), due = r2(owner.salary + Math.max(0, companyNet)), net = r2(due - genT - persT);
+  return `<div class="card" style="border:2px solid var(--o, #ff7f11)"><h2>💼 أرباحي الصافية — ${monthName(stM)}</h2><table>
+    <tr><td>مستحقي (راتب + صافي الشركة بعد المستثمرين)</td><td>${N(due, "pos")}</td></tr>
+    <tr><td>− مصاريف الإعلانات والمصاريف العامة <small class="mut">(${gen.map(a => esc(a.name)).join("، ") || "—"}${adsT ? ` · منها إعلانات ${fmt(adsT)}` : ""})</small></td><td>${N(-genT, "neg")}</td></tr>
+    <tr><td>− مصاريفي الشخصية <small class="mut">(${pers.map(a => esc(a.name)).join("، ") || "—"})</small></td><td>${N(-persT, "neg")}</td></tr>
+    <tr style="font-weight:800;font-size:17px"><td>صافي أرباحي بعد المصاريف</td><td class="${net < 0 ? "neg" : "pos"}">${N(net)}</td></tr></table>
+    <p class="mut" style="font-size:12px">المصاريف هنا هي اللي متسجلة في حسابات "مصاريف" و"مصاريف عبدالرحمن" في الشهر ده (من أول السيستم لشهر ديسمبر). الحسابات دي مش داخلة في صافي الشركة فوق، علشان كده بتتخصم هنا.</p></div>`;
+}
 let stM = null;
 function viewStaff() {
   stM = stM || monthOf(today());
@@ -2016,6 +2031,7 @@ function viewStaff() {
     <tr><td>− أرباح المستثمرين</td><td>${N(mc.iv.paid, "neg")}</td></tr>
     <tr style="font-weight:800;font-size:16px"><td>صافي أرباح الشركة</td><td class="${companyNet < 0 ? "neg" : "pos"}">${N(companyNet)}</td></tr>
     ${owner ? `<tr><td>مستحق ${esc(owner.st.name)} (راتب + الصافي)</td><td><b>${N(owner.salary + Math.max(0, companyNet))}</b></td></tr>` : ""}</table></div>
+   ${owner && S.email === OWNER ? ownerBox(owner, companyNet) : ""}
    <div class="card"><h2>شرائح العمولة</h2><table><tr><th>ربح الموظف في الشهر</th><th>النسبة</th></tr><tr><td>أقل من 5,000</td><td>0%</td></tr><tr><td>5,000 – 10,000</td><td>5%</td></tr><tr><td>10,000 – 15,000</td><td>10%</td></tr><tr><td>15,000 – 20,000</td><td>15%</td></tr><tr><td>20,000 – 25,000</td><td>20%</td></tr><tr><td>25,000 فأكتر</td><td>25% (الحد الأقصى)</td></tr></table>
    <p class="mut" style="font-size:12px">النسبة بتتحسب على إجمالي ربح الموظف في الشهر من العمليات المقفولة. ربح كل عملية = صافي ربحها بعد العمولات الخارجية، وبيتقسم بين الموظفين حسب المكتوب في العملية.</p></div></div>
   <div id="sd"></div>`;
@@ -2347,7 +2363,16 @@ function capMoves(id) {
     else if (t.from === id) L.push({ date: t.date, d: num(t.amount) });
     else if (t.to === id) L.push({ date: t.date, d: -num(t.toAmount || t.amount) });
   });
+  if (L.length) return L;
+  // no capital transfers recorded: the investor's account balance ("له") is his capital — opening balance + deposits − withdrawals (month-close profit entries excluded)
+  const a = acc(id); if (a?.openEGP) L.push({ date: "2000-01-01", d: -num(a.openEGP) });
+  entries().forEach(e => { if (e.acc === id && e.cur === "EGP" && !e.mclose) L.push({ date: e.date || "2000-01-01", d: -num(e.amt) }); });
   return L;
+}
+// company capital: the fixed figure from the settings, or (when empty) the treasuries + banks + custodies right now
+function companyCapital() {
+  const st = SET(); if (num(st.companyCapital)) return num(st.companyCapital);
+  const P = position(); return r2(P.cash.EGP + P.cash.SAR * (sarRate() || 0));
 }
 const capNow = id => r2(capMoves(id).filter(x => x.date <= today()).reduce((s, x) => s + x.d, 0));
 // average capital over the month, day by day (a withdrawal counts from its date)
@@ -2357,7 +2382,7 @@ function capAvg(id, m, upTo) {
   return r2(sum / last);
 }
 function investorSplit(m, P, upTo) {
-  const st = SET(), share = (num(st.invShare) || 50) / 100, capPct = (num(st.invCap) || 3) / 100, comp = num(st.companyCapital);
+  const st = SET(), share = (num(st.invShare) || 50) / 100, capPct = (num(st.invCap) || 3) / 100, comp = companyCapital();
   const inv = S.accounts.filter(a => a.kind === "investor").map(a => ({ a, avg: capAvg(a.id, m, upTo), now: capNow(a.id) }));
   const total = comp + inv.reduce((s, x) => s + Math.max(0, x.avg), 0);
   inv.forEach(x => {
@@ -2432,7 +2457,7 @@ function viewInvestors() {
   const caps = S.transfers.filter(t => t.capital).sort(byNew);
   $("#view").innerHTML = `<div class="row"><h1>المستثمرين</h1><span class="sp"></span><button class="btn g" id="cm">حركة رأس مال (إيداع / سحب)</button><button class="btn o" id="ni">+ مستثمر</button></div>
   <div class="card"><h2>إعدادات التوزيع</h2><div class="grid g4">
-   <div><label>رأس مال الشركة (من غير المستثمرين)</label><input id="cc" inputmode="decimal" value="${st.companyCapital || ""}"></div>
+   <div><label>رأس مال الشركة (من غير المستثمرين)</label><input id="cc" inputmode="decimal" value="${st.companyCapital || ""}" placeholder="فاضي = الخزن والبنوك والعهد (${fmt(companyCapital())})"></div>
    <div><label>نصيب المستثمر من ربح حصته %</label><input id="is" inputmode="decimal" value="${st.invShare ?? 50}"></div>
    <div><label>الحد الأقصى شهرياً من رأس ماله %</label><input id="ic" inputmode="decimal" value="${st.invCap ?? 3}"></div>
    <div style="align-self:end"><button class="btn" id="ss">حفظ</button></div></div>
