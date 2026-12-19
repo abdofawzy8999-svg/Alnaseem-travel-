@@ -2995,7 +2995,8 @@ const VREJ = ["rejected", "cancelreq", "refunded", "cancelled"];
 const VORD = ["new", "booked", "enjaz", "approved"];
 // an operation with several visas keeps a stage per file (o.fst); o.vstage stays the summary for older screens
 const fStages = o => vCount(o) > 1 ? Array.from({ length: vCount(o) }, (_, i) => (o.fst || [])[i] || o.vstage || "new") : [o.vstage || "new"];
-const fRefDone = (o, f) => !!(o.fref || {})[f];
+// a file counts as refunded only while it is still marked "refunded" (a stale flag on a file moved back to rejected must not lock it)
+const fRefDone = (o, f) => !!(o.fref || {})[f] && fStages(o)[f - 1] === "refunded";
 // files rejected/cancelled whose refund has not been recorded yet
 const rejPend = o => fStages(o).map((st, i) => ({ st, f: i + 1 })).filter(x => VREJ.includes(x.st) && !(x.st === "refunded" && (vCount(o) > 1 ? fRefDone(o, x.f) : o.status === "closed")));
 const activeFiles = o => fStages(o).map((st, i) => ({ st, f: i + 1 })).filter(x => !VREJ.includes(x.st)).map(x => x.f);
@@ -3134,7 +3135,13 @@ function viewVisa(id) {
   const save = (msg) => saveVisa(o, msg).then(() => viewVisa(id)).catch(e => toast(e.message));
   const reSplit = () => { const sid = $("#vex").value, v = num($("#vexv").value); o.splits = sid && v ? [{ sid, mode: $("#vexm").value, value: v, role: "exec" }] : []; };
   if ($("#vst")) $("#vst").onchange = e => { o.vstage = e.target.value; save("اتحفظت المرحلة"); };
-  $$(".vfst").forEach(sel => sel.onchange = () => { const F = fStages(o); F[+sel.dataset.f - 1] = sel.value; o.fst = F; save(`اتحفظت مرحلة ملف ${sel.dataset.f}`); });
+  $$(".vfst").forEach(sel => sel.onchange = () => {
+    const f = +sel.dataset.f, F = fStages(o); F[f - 1] = sel.value; o.fst = F;
+    // no refund recorded yet for this file → clear any old "refunded" flag so the refund box shows up
+    const hasRef = (o.costs || []).some(l => l.part === "refund" && (num(l.file) || 1) === f) || (o.pays || []).some(p => /رد للعميل/.test(p.note || "") && new RegExp("ملف " + f + "$").test(p.note || ""));
+    if (o.fref && o.fref[f] && (sel.value !== "refunded" || !hasRef)) { o.fref = { ...o.fref }; delete o.fref[f]; }
+    save(`اتحفظت مرحلة ملف ${f}`);
+  });
   $("#vcnt").onchange = e => { const prev = vCount(o), pb = barN(o); const F = fStages(o); o.vcount = +e.target.value; o.fst = Array.from({ length: o.vcount }, (_, i) => F[i] || F[0] || "new"); o.barCount = pb === prev ? o.vcount : Math.min(pb, o.vcount); o.barcode = o.barCount > 0; o.noBarcode = !o.barcode; save("اتحفظ عدد التأشيرات"); };
   $("#vbarn").onchange = e => { o.barCount = +e.target.value; o.barcode = o.barCount > 0; o.noBarcode = !o.barcode; save("اتحفظ عدد الباركود"); };
   $("#vsel").onchange = e => { o.staffId = e.target.value; save("اتحفظ البائع"); };
