@@ -547,6 +547,8 @@ function viewHome() {
   $("#nt").onclick = () => transferModal(); $("#aiH").onclick = () => aiModal(); $("#nx").onclick = () => fxModal(); $("#ne").onclick = () => entryModal(); $("#nsh").onclick = () => shopModal();
   $("#rateS").onclick = () => { const v = num($("#rate").value); if (!v) return toast("اكتب سعر الريال"); saveSettings({ sarRate: v }).then(() => { toast("تم حفظ سعر الريال"); viewHome(); }).catch(e => toast(e.message)); };
 }
+// by close date (profit counts on the day the operation is closed); open ones by their date
+const byClose = (a, b) => { const k = o => o.status === "closed" ? (o.closedDate || o.date || "") : (o.date || ""); return k(b).localeCompare(k(a)) || (b.no || "").localeCompare(a.no || ""); };
 const byNew = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.no || "").localeCompare(a.no || "");
 // how much of this operation the customer paid inside it (per currency)
 // payments linked to specific operations by transfers ("سداد عمليات")
@@ -2042,8 +2044,8 @@ function viewStaff() {
   $$("tr[data-st]").forEach(r => r.onclick = () => staffDetail(r.dataset.st));
 }
 function staffDetail(sid) {
-  const st = staffBy(sid), list = S.ops.filter(o => (o.shares || []).some(s => s.sid === sid) && ((o.status === "closed" && monthOf(o.closedDate || o.date) === stM) || o.status !== "closed")).sort(byNew);
-  $("#sd").innerHTML = `<div class="card"><h2>عمليات ${esc(st.name)} — ${monthName(stM)} + المفتوحة</h2>${list.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>العميل</th><th>صافي ربح العملية</th><th>نصيبه</th><th>الحالة</th></tr>${list.map(o => { const sh = o.shares.filter(s => s.sid === sid).reduce((a, s) => a + shAmt(o, s), 0); return `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.customer))}</td><td>${N(o.calc?.net)}</td><td><b>${N(sh)}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
+  const st = staffBy(sid), list = S.ops.filter(o => (o.shares || []).some(s => s.sid === sid) && ((o.status === "closed" && monthOf(o.closedDate || o.date) === stM) || o.status !== "closed")).sort(byClose);
+  $("#sd").innerHTML = `<div class="card"><h2>عمليات ${esc(st.name)} — ${monthName(stM)} + المفتوحة</h2>${list.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>اتقفلت</th><th>العميل</th><th>صافي ربح العملية</th><th>نصيبه</th><th>الحالة</th></tr>${list.map(o => { const sh = o.shares.filter(s => s.sid === sid).reduce((a, s) => a + shAmt(o, s), 0); return `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td class="n">${o.status === "closed" ? esc(o.closedDate || "") : "—"}</td><td>${esc(accName(o.customer))}</td><td>${N(o.calc?.net)}</td><td><b>${N(sh)}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
   bindRows($("#sd")); $("#sd").scrollIntoView({ behavior: "smooth" });
 }
 function staffModal(st = {}) {
@@ -2093,7 +2095,7 @@ async function viewMe() {
   const me = S.staff[0];
   if (!me) { $("#view").innerHTML = `<div class="card"><p>حسابك مش مربوط بموظف. كلم الإدارة.</p></div>`; return; }
   const r = payroll(meM, S.ops, [me])[0];
-  const mine = S.ops.filter(o => (o.shares || []).some(s => s.sid === me.id)).sort(byNew);
+  const mine = S.ops.filter(o => (o.shares || []).some(s => s.sid === me.id)).sort(byClose);
   $("#view").innerHTML = `<div class="row"><h1>أهلاً ${esc(me.name)}</h1><span class="sp"></span><input type="month" id="mm" value="${meM}" style="width:auto"></div>
   <div class="grid g4">
    <div class="stat"><span>ربح عملياتك المقفولة — ${monthName(meM)}</span><b class="pos">${N(r.done)} ج</b><small class="mut">${r.n} عملية</small></div>
