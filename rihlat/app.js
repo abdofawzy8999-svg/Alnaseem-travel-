@@ -820,9 +820,10 @@ function workCalc(st, ops, own = false) {
   const closed = list.filter(o => o.status === "closed");
   const done = closed.reduce((a, o) => a + part(o, false), 0), direct = closed.reduce((a, o) => a + part(o, true), 0);
   const exp = list.filter(o => o.status !== "closed").reduce((a, o) => a + mine(o), 0);
-  const sc = st && st.scheme, pct = sc === "owner" ? 0 : sc === "flat" ? (+st.flatRate || 0) : ((TIERS.find(([t]) => done >= t) || [0, 0])[1]);
+  const gains = closed.reduce((a, o) => a + Math.max(0, part(o, false)), 0);
+  const sc = st && st.scheme, pct = sc === "owner" ? 0 : sc === "flat" ? (+st.flatRate || 0) : ((TIERS.find(([t]) => (done >= 0 ? done : gains) >= t) || [0, 0])[1]);
   const next = sc === "tier" || !sc ? TIERS.slice().reverse().find(([t]) => done < t) : null;
-  const salary = +(st && st.salary) || 0, comm = Math.round(Math.max(0, done) * pct + direct * 100) / 100;
+  const salary = +(st && st.salary) || 0, comm = Math.round(done * pct + direct * 100) / 100;
   const adjList = ((st && st.adj) || []).filter(a => a && a.m === workMonth);
   const adjSum = adjList.reduce((s, a) => s + (+a.amount || 0), 0), total = salary + comm + adjSum;
   return { mine, list, done, direct, exp, pct, next, salary, comm, adjList, adjSum, total };
