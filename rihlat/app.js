@@ -800,22 +800,29 @@ function drawWork() {
   const box = $("#work-box"); if (!box) return;
   const sid = workStaff && workStaff.id;
   const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + (+x.amount || 0), 0);
-  const inMonth = o => o.status === "closed" ? (o.closedDate || o.date || "").slice(0, 7) === workMonth : (o.date || "").slice(0, 7) <= workMonth;
+  // same as the accounting system: everything from the system start (end of Nov 2026) until 31 Dec counts as December 2026
+  const mOf = d => { const m = (d || "").slice(0, 7); return m && m < "2026-12" ? "2026-12" : m; };
+  const inMonth = o => o.status === "closed" ? mOf(o.closedDate || o.date) === workMonth : mOf(o.date) <= workMonth;
   const list = workOps.filter(inMonth).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
   const done = list.filter(o => o.status === "closed").reduce((a, o) => a + mine(o), 0);
   const exp = list.filter(o => o.status !== "closed").reduce((a, o) => a + mine(o), 0);
   const sc = workStaff && workStaff.scheme, pct = sc === "owner" ? 0 : sc === "flat" ? (+workStaff.flatRate || 0) : ((TIERS.find(([t]) => done >= t) || [0, 0])[1]);
   const next = sc === "tier" || !sc ? TIERS.slice().reverse().find(([t]) => done < t) : null;
-  const months = [...new Set([workMonth, ...workOps.map(o => (o.closedDate || o.date || "").slice(0, 7)).filter(Boolean)])].sort().reverse();
+  const salary = +(workStaff && workStaff.salary) || 0, comm = Math.round(done * pct) / 100;
+  const adjList = ((workStaff && workStaff.adj) || []).filter(a => a && a.m === workMonth);
+  const adjSum = adjList.reduce((s, a) => s + (+a.amount || 0), 0), total = salary + comm + adjSum;
+  const months = [...new Set([workMonth,...workOps.map(o => mOf(o.closedDate || o.date)).filter(Boolean)])].sort().reverse();
   box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h2>شغلي${workStaff ? " — " + esc(workStaff.name) : ""}</h2>
-      <select id="work-m" style="width:auto">${months.map(m => `<option ${m === workMonth ? "selected" : ""}>${m}</option>`).join("")}</select></div>
+      <select id="work-m" style="width:auto">${months.map(m => `<option value="${m}" ${m === workMonth ? "selected" : ""}>${m}${m === "2026-12" ? " (من أول السيستم)" : ""}</option>`).join("")}</select></div>
     <div class="fields" style="margin:10px 0">
-      <div class="panel" style="padding:10px"><div class="small muted">ربحي في العمليات المقفولة</div><b style="font-size:1.3rem">${nf(done)} ج</b></div>
-      <div class="panel" style="padding:10px"><div class="small muted">عمولتي المتوقعة${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.3rem">${nf(done * pct / 100)} ج</b>${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج وتوصل ${next[1]}%</div>` : ""}</div>
-      <div class="panel" style="padding:10px"><div class="small muted">عمليات مفتوحة (ربح متوقع)</div><b>${nf(exp)} ج</b></div>
+      <div class="panel" style="padding:10px"><div class="small muted">المرتب الثابت</div><b style="font-size:1.2rem">${nf(salary)} ج</b></div>
+      <div class="panel" style="padding:10px"><div class="small muted">عمولتي${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.2rem">${nf(comm)} ج</b>${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج ربح وتوصل ${next[1]}%</div>` : ""}</div>
+      ${adjList.length ? `<div class="panel" style="padding:10px"><div class="small muted">مكافآت / خصومات</div><b style="font-size:1.2rem;color:${adjSum < 0 ? "#ff6b6b" : "inherit"}">${adjSum > 0 ? "+" : ""}${nf(adjSum)} ج</b>${adjList.map(a => `<div class="small muted">${esc(a.note || "")}: ${nf(a.amount)}</div>`).join("")}</div>` : ""}
+      <div class="panel" style="padding:10px;border-color:var(--accent)"><div class="small muted">الإجمالي المستحق (مرتب + عمولة${adjList.length ? " ± مكافآت وخصومات" : ""})</div><b style="font-size:1.4rem">${nf(total)} ج</b></div>
+      <div class="panel" style="padding:10px"><div class="small muted">عمليات مفتوحة (نصيبي المتوقع)</div><b>${nf(exp)} ج</b></div>
       <div class="panel" style="padding:10px"><div class="small muted">عدد العمليات</div><b>${list.length}</b></div>
     </div>
-    <p class="small muted">الأرقام تقديرية. العمولة النهائية والمكافآت والخصومات بتتحسب في قفلة الشهر من سيستم الحسابات.</p>
+    <p class="small muted">الأرقام تقديرية، والمستحق النهائي بيتحسب في قفلة الشهر من سيستم الحسابات.</p>
     ${list.length ? list.map(o => `<div class="trip" data-op="${esc(o.id)}" style="cursor:pointer"><div class="route">${esc(o.no || "")} · ${esc(OP_TYPES[o.type] || o.type || "")} · ${esc(o.custName || (o.details && o.details.pax) || "")}</div>
       <div class="small muted">${esc(o.date || "")}${o.details && o.details.pnr ? ` · <span class="mono">${esc(o.details.pnr)}</span>` : ""}${o.details && o.details.route ? " · " + esc(o.details.route) : ""} · ${o.status === "closed" ? "مقفولة ✓" : "مفتوحة"}</div>
       <div class="small" style="display:flex;justify-content:space-between"><span>نصيبي: <b>${nf(mine(o))} ج</b></span><span class="muted">${openOp === o.id ? "▲ إخفاء" : "▼ التفاصيل"}</span></div>
