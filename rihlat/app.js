@@ -809,12 +809,14 @@ async function loadWork() {
 // one person's numbers for the selected month
 function workCalc(st, ops, own = false) {
   const sid = st && st.id;
-  const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + (+x.amount || 0), 0);
-  const inMonth = o => o.status === "closed" ? mOf(o.closedDate || o.date) === workMonth : mOf(o.date) <= workMonth;
-  const list = ops.filter(o => (own || !sid || (o.shares || []).some(x => x.sid === sid) || o.staffId === sid) && inMonth(o)).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
   // a visa executor's FIXED amount is paid in full (outside the target), same as the accounting system
   const isDirect = (o, x) => x.split && x.mode === "fixed" && (o.type === "svisa" || (o.splits || []).some(s => s.sid === x.sid && s.role === "exec" && s.mode === "fixed"));
-  const part = (o, d) => (o.shares || []).filter(x => (!sid || x.sid === sid) && !!isDirect(o, x) === d).reduce((a, x) => a + (+x.amount || 0), 0);
+  // seller's share = net minus other staff shares, except the visa executor's fixed amount (paid by the company)
+  const amt = (o, x) => !x.main ? (+x.amount || 0) : (o.calc && o.calc.net != null ? +o.calc.net : (o.shares || []).reduce((a, y) => a + (+y.amount || 0), 0)) - (o.shares || []).filter(y => y.split && !isDirect(o, y)).reduce((a, y) => a + (+y.amount || 0), 0);
+  const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + amt(o, x), 0);
+  const inMonth = o => o.status === "closed" ? mOf(o.closedDate || o.date) === workMonth : mOf(o.date) <= workMonth;
+  const list = ops.filter(o => (own || !sid || (o.shares || []).some(x => x.sid === sid) || o.staffId === sid) && inMonth(o)).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
+  const part = (o, d) => (o.shares || []).filter(x => (!sid || x.sid === sid) && !!isDirect(o, x) === d).reduce((a, x) => a + amt(o, x), 0);
   const closed = list.filter(o => o.status === "closed");
   const done = closed.reduce((a, o) => a + part(o, false), 0), direct = closed.reduce((a, o) => a + part(o, true), 0);
   const exp = list.filter(o => o.status !== "closed").reduce((a, o) => a + mine(o), 0);
