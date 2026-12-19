@@ -875,7 +875,7 @@ function viewOp(id) {
    <div><span>سعر بيع الريال</span>${o.saleRate || "—"}</div><div><span>سعر شراء الريال</span>${o.buyRate || "—"}</div></div>${o.note ? `<p class="mut">ملاحظات: ${esc(o.note)}</p>` : ""}</div>
    <div class="card"><h2>البيع</h2>${lines(o.sales, "على حساب")}</div>
    <div class="card"><h2>التكلفة</h2>${lines(o.costs, "المورد")}</div>
-   <div class="card"><h2>الموظفين</h2>${(o.shares || []).length ? `<table><tr><th>الموظف</th><th></th><th>نصيبه من الربح</th></tr>${o.shares.map(sh => `<tr><td>${esc(staffBy(sh.sid)?.name || "")}</td><td class="mut">${sh.main ? "المسؤول عن الحجز" : sh.mode === "fixed" ? "مبلغ ثابت" : sh.value + "% من الربح"}</td><td>${N(sh.amount)}</td></tr>`).join("")}</table>` : `<p class="mut">من غير موظف</p>`}</div>
+   <div class="card"><h2>الموظفين</h2>${(o.shares || []).length ? `<table><tr><th>الموظف</th><th></th><th>نصيبه من الربح</th></tr>${o.shares.map(sh => `<tr><td>${esc(staffBy(sh.sid)?.name || "")}</td><td class="mut">${sh.main ? "المسؤول عن الحجز" : sh.mode === "fixed" ? "مبلغ ثابت" : sh.value + "% من الربح"}${directFixed(o, sh) ? " — بيتدفع كامل من الشركة" : ""}</td><td>${N(shAmt(o, sh))}</td></tr>`).join("")}</table>` : `<p class="mut">من غير موظف</p>`}</div>
    <div class="card"><h2>العمولات الخارجية</h2>${c.comms.length ? `<table><tr><th>لمين</th><th>النوع</th><th>القيمة</th><th>بالجنيه</th></tr>${c.comms.map(cm => `<tr><td>${esc(accName(cm.acc))}</td><td>${MODES[cm.mode]}</td><td>${cm.value}${cm.mode === "fixed" ? " " + CUR[cm.cur] : "%"}</td><td>${N(cm.amountEGP)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
    <div class="card"><h2>تحويلات العملية</h2>${o.pays?.length ? `<table><tr><th>من</th><th>إلى</th><th>المبلغ</th></tr>${o.pays.map(p => `<tr><td>${esc(accName(p.from))}</td><td>${esc(accName(p.to))}</td><td>${N(p.amount)} ${CUR[p.cur]}${fxTxt(p)}</td></tr>`).join("")}</table>` : `<p class="mut">لا يوجد</p>`}</div>
    ${o.type === "ticket" ? `<div class="card"><h2>🔔 تذكيرات العميل</h2>${(o.tripIds || []).length ? `<p>✅ اتعمل ${o.tripIds.length} ${o.tripIds.length === 1 ? "رحلة" : "رحلات"} في تطبيق رحلات النسيم${o.tripsFor ? " — التذكيرات بتوصل لـ " + esc(o.tripsFor) : ""}.</p>` : `<p class="mut">لسه مفيش تذكيرات للتذكرة دي.</p>`}<button class="btn g" id="otrips">${(o.tripIds || []).length ? "اقرا التذكرة تاني وعدّل التذكيرات" : "اعمل التذكيرات من صورة التذكرة"}</button></div>` : ""}
@@ -1942,7 +1942,7 @@ const DEFAULT_STAFF = [
 // how the operation's net profit is split between staff
 function staffShares(o, net = (o.calc?.net ?? calcOp(o).net)) {
   const out = []; let other = 0;
-  (o.splits || []).forEach(s => { if (!s.sid || !num(s.value)) return; const a = r2(s.mode === "fixed" ? num(s.value) : net * num(s.value) / 100); other += a; out.push({ sid: s.sid, amount: a, split: true, mode: s.mode, value: num(s.value) }); });
+  (o.splits || []).forEach(s => { if (!s.sid || !num(s.value)) return; const a = r2(s.mode === "fixed" ? num(s.value) : net * num(s.value) / 100); const x = { sid: s.sid, amount: a, split: true, mode: s.mode, value: num(s.value), ...(s.role ? { role: s.role } : {}) }; if (!directFixed(o, x)) other += a; out.push(x); });
   if (o.staffId) out.unshift({ sid: o.staffId, amount: r2(net - other), main: true });
   return out;
 }
@@ -1956,13 +1956,20 @@ function stampStaff(o) {
 function directFixed(o, sh) {
   return !!(sh && sh.split && sh.mode === "fixed" && (o.type === "svisa" || (o.splits || []).some(s => s.sid === sh.sid && s.role === "exec" && s.mode === "fixed")));
 }
+// a share's real amount: the seller's (main) share is the net minus the other staff's shares, EXCEPT the visa executor's fixed amount (the company pays that) — recomputed so it applies to past operations too
+function shAmt(o, sh) {
+  if (!sh) return 0;
+  if (!sh.main) return num(sh.amount);
+  const other = (o.shares || []).filter(x => x.split && !directFixed(o, x)).reduce((a, x) => a + num(x.amount), 0);
+  return r2((o.calc?.net ?? num(sh.amount) + (o.shares || []).filter(x => x.split).reduce((a, x) => a + num(x.amount), 0)) - other);
+}
 function payroll(m, ops = S.ops, staff = S.staff || []) {
   const rows = staff.filter(x => !x.off).sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map(st => {
     let done = 0, exp = 0, n = 0, direct = 0;
     ops.forEach(o => (o.shares || []).forEach(sh => {
       if (sh.sid !== st.id) return;
-      if (o.status === "closed" && monthOf(o.closedDate || o.date) === m) { if (directFixed(o, sh)) direct += sh.amount; else done += sh.amount; n++; }
-      else if (o.status !== "closed") exp += sh.amount;
+      if (o.status === "closed" && monthOf(o.closedDate || o.date) === m) { if (directFixed(o, sh)) direct += sh.amount; else done += shAmt(o, sh); n++; }
+      else if (o.status !== "closed") exp += shAmt(o, sh);
     }));
     const pct = st.scheme === "owner" ? 0 : st.scheme === "flat" ? num(st.flatRate) : tierPct(done);
     const comm = r2(Math.max(0, done) * pct / 100 + direct), salary = num(st.salary);
@@ -1986,7 +1993,7 @@ function viewStaff() {
   const rows = payroll(stM), E = entries(), mf = monthFigures(stM, E), SB = balances();
   const owner = rows.find(r => r.st.scheme === "owner");
   const salaries = r2(rows.reduce((s, r) => s + r.salary, 0)), comms = r2(rows.reduce((s, r) => s + r.comm, 0)), adjs = r2(rows.reduce((s, r) => s + r.adjT, 0));
-  const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM).reduce((s, o) => s + (o.calc?.net || 0) - (o.shares || []).reduce((a, x) => a + (x.amount || 0), 0), 0));
+  const unassigned = r2(S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === stM).reduce((s, o) => s + (o.calc?.net || 0) - (o.shares || []).reduce((a, x) => a + shAmt(o, x), 0), 0));
   const mc = monthClose(stM), companyNet = mc.iv.company;
   $("#view").innerHTML = `<div class="row"><h1>الموظفين والأرباح</h1><span class="sp"></span><input type="month" id="sm" value="${stM}" style="width:auto"><button class="btn o" id="ns">+ موظف</button></div>
   <div class="card tw"><table><tr><th>الموظف</th><th>النظام</th><th>ربح عملياته (مقفولة)</th><th>متوقع (مفتوحة)</th><th>النسبة</th><th>العمولة</th><th>مكافأة / خصم</th><th>الراتب</th><th>المستحق</th><th>للشريحة الجاية</th><th>حساب العمولة</th><th>العهدة معاه</th><th></th></tr>
@@ -2020,7 +2027,7 @@ function viewStaff() {
 }
 function staffDetail(sid) {
   const st = staffBy(sid), list = S.ops.filter(o => (o.shares || []).some(s => s.sid === sid) && ((o.status === "closed" && monthOf(o.closedDate || o.date) === stM) || o.status !== "closed")).sort(byNew);
-  $("#sd").innerHTML = `<div class="card"><h2>عمليات ${esc(st.name)} — ${monthName(stM)} + المفتوحة</h2>${list.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>العميل</th><th>صافي ربح العملية</th><th>نصيبه</th><th>الحالة</th></tr>${list.map(o => { const sh = o.shares.filter(s => s.sid === sid).reduce((a, s) => a + s.amount, 0); return `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.customer))}</td><td>${N(o.calc?.net)}</td><td><b>${N(sh)}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
+  $("#sd").innerHTML = `<div class="card"><h2>عمليات ${esc(st.name)} — ${monthName(stM)} + المفتوحة</h2>${list.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>العميل</th><th>صافي ربح العملية</th><th>نصيبه</th><th>الحالة</th></tr>${list.map(o => { const sh = o.shares.filter(s => s.sid === sid).reduce((a, s) => a + shAmt(o, s), 0); return `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${esc(accName(o.customer))}</td><td>${N(o.calc?.net)}</td><td><b>${N(sh)}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
   bindRows($("#sd")); $("#sd").scrollIntoView({ behavior: "smooth" });
 }
 function staffModal(st = {}) {
@@ -2082,7 +2089,7 @@ async function viewMe() {
   const run = () => {
     meQ = $("#mq").value.trim(); const q = meQ.toLowerCase();
     const l = mine.filter(o => !q || [o.no, o.custName, ...Object.values(o.details || {})].join(" ").toLowerCase().includes(q));
-    $("#ml").innerHTML = l.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>التفاصيل</th><th>البيع ج</th><th>نصيبك</th><th>الحالة</th></tr>${l.map(o => `<tr class="cl" data-mo="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(o.custName || "")}</td><td>${esc([o.details?.pax, o.details?.pnr].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td><b>${N(o.shares.filter(s => s.sid === me.id).reduce((a, s) => a + s.amount, 0))}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد عمليات</p>`;
+    $("#ml").innerHTML = l.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>التفاصيل</th><th>البيع ج</th><th>نصيبك</th><th>الحالة</th></tr>${l.map(o => `<tr class="cl" data-mo="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(o.custName || "")}</td><td>${esc([o.details?.pax, o.details?.pnr].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td><b>${N(o.shares.filter(s => s.sid === me.id).reduce((a, s) => a + shAmt(o, s), 0))}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد عمليات</p>`;
     $$("[data-mo]").forEach(t => t.onclick = () => meOp(S.ops.find(o => o.id === t.dataset.mo), me));
   };
   $("#mq").oninput = run; $("#mm").onchange = e => { meM = e.target.value || monthOf(today()); viewMe(); }; run();
@@ -2091,7 +2098,7 @@ function meOp(o, me) {
   const dl = DETAILS[o.type] || [];
   modal(`<h2>عملية ${esc(o.no)} — ${TYPES[o.type]}</h2><div class="kv"><div><span>التاريخ</span>${esc(o.date)}</div><div><span>العميل</span>${esc(o.custName || "")}</div>${dl.filter(([k]) => o.details?.[k]).map(([k, lb]) => `<div><span>${lb}</span><b>${esc(o.details[k])}</b></div>`).join("")}</div><br>
   <table><tr><td>البيع</td><td>${N(o.calc?.saleE)} ج</td></tr><tr><td>التكلفة</td><td>${N(o.calc?.costE)} ج</td></tr><tr><td>صافي ربح العملية</td><td>${N(o.calc?.net)} ج</td></tr>
-  ${(o.shares || []).map(s => `<tr><td>${s.sid === me.id ? "<b>نصيبك</b>" : "موظف آخر"}${s.split ? ` <small class="mut">(${s.mode === "fixed" ? "مبلغ ثابت" : s.value + "%"})</small>` : ""}</td><td>${N(s.amount)} ج</td></tr>`).join("")}</table>
+  ${(o.shares || []).map(s => `<tr><td>${s.sid === me.id ? "<b>نصيبك</b>" : "موظف آخر"}${s.split ? ` <small class="mut">(${s.mode === "fixed" ? "مبلغ ثابت" : s.value + "%"})</small>` : ""}</td><td>${N(shAmt(o, s))} ج</td></tr>`).join("")}</table>
   <h3>الإيصالات</h3><div class="thumbs" id="mf2">${(o.files || []).map(f => `<div class="t" data-f="${f.id}">⏳ ${esc(f.name)}</div>`).join("") || `<p class="mut">لا يوجد</p>`}</div><br><button class="btn g" id="cx">قفل</button>`, (m, close) => {
     $("#cx", m).onclick = close;
     (o.files || []).forEach(async f => { const d = await api.get("accFiles", f.id).catch(() => null); const el = $(`#mf2 [data-f="${f.id}"]`, m); if (!el) return; if (!d) { el.textContent = "🔒 " + f.name; return; } el.innerHTML = d.data.startsWith("data:image") ? `<img src="${d.data}">` : `📄 ${esc(f.name)}`; el.onclick = () => openData(d.data); });
