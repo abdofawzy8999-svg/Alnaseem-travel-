@@ -815,7 +815,7 @@ function workCalc(st, ops, own = false) {
   const amt = (o, x) => !x.main ? (+x.amount || 0) : (o.calc && o.calc.net != null ? +o.calc.net : (o.shares || []).reduce((a, y) => a + (+y.amount || 0), 0)) - (o.shares || []).filter(y => y.split && !isDirect(o, y)).reduce((a, y) => a + (+y.amount || 0), 0);
   const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + amt(o, x), 0);
   const inMonth = o => o.status === "closed" ? mOf(o.closedDate || o.date) === workMonth : mOf(o.date) <= workMonth;
-  const list = ops.filter(o => (own || !sid || (o.shares || []).some(x => x.sid === sid) || o.staffId === sid) && inMonth(o)).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
+  const list = ops.filter(o => (own || !sid || (o.shares || []).some(x => x.sid === sid) || o.staffId === sid) && inMonth(o)).sort((a, b) => { const k = o => o.status === "closed" ? (o.closedDate || o.date || "") : (o.date || ""); return k(b).localeCompare(k(a)) || (b.createdAt || 0) - (a.createdAt || 0); });
   const part = (o, d) => (o.shares || []).filter(x => (!sid || x.sid === sid) && !!isDirect(o, x) === d).reduce((a, x) => a + amt(o, x), 0);
   const closed = list.filter(o => o.status === "closed");
   const done = closed.reduce((a, o) => a + part(o, false), 0), direct = closed.reduce((a, o) => a + part(o, true), 0);
@@ -869,7 +869,7 @@ function drawWork() {
     </div>
     <p class="small muted">الأرقام تقديرية، والمستحق النهائي بيتحسب في قفلة الشهر من سيستم الحسابات.</p>
     ${list.length ? list.map(o => `<div class="trip" data-op="${esc(o.id)}" style="cursor:pointer"><div class="route">${esc(o.no || "")} · ${esc(OP_TYPES[o.type] || o.type || "")} · ${esc(o.custName || (o.details && o.details.pax) || "")}</div>
-      <div class="small muted">${esc(o.date || "")}${o.details && o.details.pnr ? ` · <span class="mono">${esc(o.details.pnr)}</span>` : ""}${o.details && o.details.route ? " · " + esc(o.details.route) : ""} · ${o.status === "closed" ? "مقفولة ✓" : "مفتوحة"}</div>
+      <div class="small muted">${esc(o.date || "")}${o.status === "closed" && o.closedDate && o.closedDate !== o.date ? ` · اتقفلت ${esc(o.closedDate)}` : ""}${o.details && o.details.pnr ? ` · <span class="mono">${esc(o.details.pnr)}</span>` : ""}${o.details && o.details.route ? " · " + esc(o.details.route) : ""} · ${o.status === "closed" ? "مقفولة ✓" : "مفتوحة"}</div>
       <div class="small" style="display:flex;justify-content:space-between"><span>${me ? "نصيبي" : "نصيبه"}: <b>${nf(mine(o))} ج</b></span><span class="muted">${openOp === o.id ? "▲ إخفاء" : "▼ التفاصيل"}</span></div>
       ${openOp === o.id ? opDetails(o, mine(o)) : ""}</div>`).join("") : `<div class="empty">مفيش عمليات في الشهر ده.</div>`}`;
   bind();
