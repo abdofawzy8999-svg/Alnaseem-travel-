@@ -812,14 +812,18 @@ function workCalc(st, ops, own = false) {
   const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + (+x.amount || 0), 0);
   const inMonth = o => o.status === "closed" ? mOf(o.closedDate || o.date) === workMonth : mOf(o.date) <= workMonth;
   const list = ops.filter(o => (own || !sid || (o.shares || []).some(x => x.sid === sid) || o.staffId === sid) && inMonth(o)).sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0));
-  const done = list.filter(o => o.status === "closed").reduce((a, o) => a + mine(o), 0);
+  // a visa executor's FIXED amount is paid in full (outside the target), same as the accounting system
+  const isDirect = (o, x) => x.split && x.mode === "fixed" && (o.type === "svisa" || (o.splits || []).some(s => s.sid === x.sid && s.role === "exec" && s.mode === "fixed"));
+  const part = (o, d) => (o.shares || []).filter(x => (!sid || x.sid === sid) && !!isDirect(o, x) === d).reduce((a, x) => a + (+x.amount || 0), 0);
+  const closed = list.filter(o => o.status === "closed");
+  const done = closed.reduce((a, o) => a + part(o, false), 0), direct = closed.reduce((a, o) => a + part(o, true), 0);
   const exp = list.filter(o => o.status !== "closed").reduce((a, o) => a + mine(o), 0);
   const sc = st && st.scheme, pct = sc === "owner" ? 0 : sc === "flat" ? (+st.flatRate || 0) : ((TIERS.find(([t]) => done >= t) || [0, 0])[1]);
   const next = sc === "tier" || !sc ? TIERS.slice().reverse().find(([t]) => done < t) : null;
-  const salary = +(st && st.salary) || 0, comm = Math.round(done * pct) / 100;
+  const salary = +(st && st.salary) || 0, comm = Math.round(Math.max(0, done) * pct + direct * 100) / 100;
   const adjList = ((st && st.adj) || []).filter(a => a && a.m === workMonth);
   const adjSum = adjList.reduce((s, a) => s + (+a.amount || 0), 0), total = salary + comm + adjSum;
-  return { mine, list, done, exp, pct, next, salary, comm, adjList, adjSum, total };
+  return { mine, list, done, direct, exp, pct, next, salary, comm, adjList, adjSum, total };
 }
 function drawWork() {
   const box = $("#work-box"); if (!box) return;
@@ -840,7 +844,7 @@ function drawWork() {
     box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>شغل الموظفين</h2><div class="row" style="gap:6px">${whoSel}${monthSel}</div></div>
       ${rows.map(({ s, r }) => `<div class="trip" data-who="staff:${esc(s.id)}" style="cursor:pointer">
         <div class="route" style="display:flex;justify-content:space-between"><span>${esc(s.name)}</span><span>${nf(r.total)} ج</span></div>
-        <div class="small muted">المرتب ${nf(r.salary)} · العمولة ${nf(r.comm)}${r.pct ? ` (${r.pct}%)` : ""}${r.adjList.length ? ` · مكافآت/خصومات ${nf(r.adjSum)}` : ""}</div>
+        <div class="small muted">المرتب ${nf(r.salary)} · العمولة ${nf(r.comm)}${r.pct ? ` (${r.pct}%)` : ""}${r.direct ? ` منها ${nf(r.direct)} ثابت تنفيذ` : ""}${r.adjList.length ? ` · مكافآت/خصومات ${nf(r.adjSum)}` : ""}</div>
         <div class="small muted">ربح العمليات المقفولة ${nf(r.done)} · مفتوح ${nf(r.exp)} · ${r.list.length} عملية</div></div>`).join("")}
       <div class="panel" style="padding:10px;margin-top:8px"><div class="small muted">إجمالي المستحق للموظفين (مرتبات + عمولات ± مكافآت وخصومات)</div><b style="font-size:1.3rem">${nf(sum("total"))} ج</b></div>
       <p class="small muted">دوس على أي موظف عشان تشوف عملياته. الأرقام تقديرية، والنهائي من قفلة الشهر في سيستم الحسابات.</p>`;
@@ -851,11 +855,11 @@ function drawWork() {
   const st = isAdmin && workWho.startsWith("staff:") ? allStaff.find(s => "staff:" + s.id === workWho) : workStaff;
   const ops = isAdmin ? workOps.filter(o => !st || (o.shares || []).some(x => x.sid === st.id) || o.staffId === st.id) : workOps;
   const me = st === workStaff;
-  const { mine, list, done, exp, pct, next, salary, comm, adjList, adjSum, total } = workCalc(st, ops, !isAdmin);
+  const { mine, list, done, direct, exp, pct, next, salary, comm, adjList, adjSum, total } = workCalc(st, ops, !isAdmin);
   box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>${me ? "شغلي" : "شغل"}${st ? " — " + esc(st.name) : ""}</h2><div class="row" style="gap:6px">${whoSel}${monthSel}</div></div>
     <div class="fields" style="margin:10px 0">
       <div class="panel" style="padding:10px"><div class="small muted">المرتب الثابت</div><b style="font-size:1.2rem">${nf(salary)} ج</b></div>
-      <div class="panel" style="padding:10px"><div class="small muted">${me ? "عمولتي" : "العمولة"}${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.2rem">${nf(comm)} ج</b>${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج ربح وتوصل ${next[1]}%</div>` : ""}</div>
+      <div class="panel" style="padding:10px"><div class="small muted">${me ? "عمولتي" : "العمولة"}${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.2rem">${nf(comm)} ج</b>${direct ? `<div class="small muted">منها ${nf(direct)} ثابت تنفيذ تأشيرات (كامل)</div>` : ""}${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج ربح وتوصل ${next[1]}%</div>` : ""}</div>
       ${adjList.length ? `<div class="panel" style="padding:10px"><div class="small muted">مكافآت / خصومات</div><b style="font-size:1.2rem;color:${adjSum < 0 ? "#ff6b6b" : "inherit"}">${adjSum > 0 ? "+" : ""}${nf(adjSum)} ج</b>${adjList.map(a => `<div class="small muted">${esc(a.note || "")}: ${nf(a.amount)}</div>`).join("")}</div>` : ""}
       <div class="panel" style="padding:10px;border-color:var(--accent)"><div class="small muted">الإجمالي المستحق (مرتب + عمولة${adjList.length ? " ± مكافآت وخصومات" : ""})</div><b style="font-size:1.4rem">${nf(total)} ج</b></div>
       <div class="panel" style="padding:10px"><div class="small muted">عمليات مفتوحة (${me ? "نصيبي" : "نصيبه"} المتوقع)</div><b>${nf(exp)} ج</b></div>
