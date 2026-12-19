@@ -3021,7 +3021,7 @@ const VORD = ["new", "booked", "enjaz", "approved"];
 // an operation with several visas keeps a stage per file (o.fst); o.vstage stays the summary for older screens
 const fStages = o => vCount(o) > 1 ? Array.from({ length: vCount(o) }, (_, i) => (o.fst || [])[i] || o.vstage || "new") : [o.vstage || "new"];
 // a file counts as refunded only while it is still marked "refunded" (a stale flag on a file moved back to rejected must not lock it)
-const fRefDone = (o, f) => !!(o.fref || {})[f] && fStages(o)[f - 1] === "refunded";
+const fRefDone = (o, f) => !!(o.fref || {})[f] && fStages(o)[f - 1] === "refunded" && (o.status === "closed" || (o.costs || []).some(l => l.part === "refund" && (num(l.file) || 1) === f) || !!(o.frefInfo || {})[f]);
 // files rejected/cancelled whose refund has not been recorded yet
 const rejPend = o => fStages(o).map((st, i) => ({ st, f: i + 1 })).filter(x => VREJ.includes(x.st) && !(x.st === "refunded" && (vCount(o) > 1 ? fRefDone(o, x.f) : o.status === "closed")));
 const activeFiles = o => fStages(o).map((st, i) => ({ st, f: i + 1 })).filter(x => !VREJ.includes(x.st)).map(x => x.f);
@@ -3185,7 +3185,19 @@ function viewVisa(id) {
     if (part === "barcode") { o.barcode = true; o.noBarcode = false; o.barCount = Math.max(barN(o), (o.costs || []).filter(l => l.part === "barcode").length); }
     save(`اتضاف ${VPARTS[part]} ${fmt(a)}`);
   };
-  $$("[data-rc]").forEach(b => b.onclick = () => { if (!confirm("تمسح البند ده؟")) return; o.costs.splice(+b.dataset.rc, 1); save("اتمسح"); });
+  $$("[data-rc]").forEach(b => b.onclick = () => {
+    if (!confirm("تمسح البند ده؟")) return;
+    const [l] = o.costs.splice(+b.dataset.rc, 1);
+    if (l && l.part === "refund") {
+      // undoing a refund: unlock that file and put back what was returned to the customer
+      const f = num(l.file) || 1, info = (o.frefInfo || {})[f];
+      if (o.fref) { o.fref = { ...o.fref }; delete o.fref[f]; }
+      if (info && info.toCust && (o.sales || [])[0]) { o.sales[0] = { ...o.sales[0], amount: r2(num(o.sales[0].amount) + info.toCust) }; o.custRefund = r2(Math.max(0, num(o.custRefund) - info.toCust)); }
+      if (o.frefInfo) { o.frefInfo = { ...o.frefInfo }; delete o.frefInfo[f]; }
+      if (!(o.costs || []).some(x => x.part === "refund")) { if (o.saleOrig && (o.sales || [])[0]) o.sales[0] = { ...o.sales[0], amount: o.saleOrig }; delete o.saleOrig; o.custRefund = 0; o.fref = {}; o.frefInfo = {}; }
+    }
+    save("اتمسح");
+  });
   if ($("#padd")) $("#padd").onclick = () => {
     const a = num($("#pa").value), to = pid($("[name=pto]")); if (!a) return toast("اكتب المبلغ"); if (!to) return toast("اختار الخزنة من القايمة");
     o.pays = (o.pays || []).concat([{ from: o.customer, to, cur: "EGP", amount: a, date: today(), note: "دفعة تأشيرة" }]);
@@ -3211,9 +3223,9 @@ function viewVisa(id) {
       if (back && !racc) return toast("اختار الحساب اللي رجع عليه الاسترداد");
       const tag = multi ? ` ملف ${rf}` : "";
       o.costs = (o.costs || []).concat(back ? [{ part: "refund", ...(multi ? { file: rf } : {}), acc: racc, cur: rcur, ...(rcur === "SAR" ? { rate: rrate } : {}), amount: -back, note: "استرداد بعد الرفض" + tag, date: today(), by: S.email }] : [], barRef());
-      if (toCust) { o.saleOrig = o.saleOrig || saleNow; o.custRefund = r2(num(o.custRefund) + toCust); o.sales = [{ acc: o.customer, cur: "EGP", amount: r2(saleNow - toCust), note: `بعد رد ${fmt(o.custRefund)} للعميل` }]; }
+      if (toCust) { const prev = Object.keys(o.frefInfo || {}).length ? num(o.custRefund) : 0; o.saleOrig = prev ? (o.saleOrig || saleNow) : saleNow; o.custRefund = r2(prev + toCust); o.sales = [{ acc: o.customer, cur: "EGP", amount: r2(saleNow - toCust), note: `بعد رد ${fmt(o.custRefund)} للعميل` }]; }
       if (toCust && pay) o.pays = (o.pays || []).concat([{ from: pay, to: o.customer, cur: "EGP", amount: toCust, date: today(), note: "رد للعميل" + tag }]);
-      if (multi) o.fref = { ...(o.fref || {}), [rf]: true };
+      if (multi) { o.fref = { ...(o.fref || {}), [rf]: true }; o.frefInfo = { ...(o.frefInfo || {}), [rf]: { back, toCust, at: Date.now() } }; }
       // close when nothing is left: single visa, or every file refunded
       const left = multi ? fStages(o).some((st, i) => !(st === "refunded" && (i + 1 === rf || fRefDone(o, i + 1)))) : false;
       if (!left) { o.status = "closed"; o.closedDate = today(); save("✅ اتسجل الاسترداد واتقفلت العملية"); }
