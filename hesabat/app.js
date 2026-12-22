@@ -18,6 +18,13 @@ const CUR = { EGP: "جنيه", SAR: "ريال" };
 const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات", investor: "مستثمر", equity: "حقوق ملكية / المالك" };
 const TYPES = { ticket: "تذكرة طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة سياحية الإمارات", umvisa: "تأشيرة عمرة", visa: "تأشيرة لدولة أخرى", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
+const umPend = o => !!o && o.type === "umvisa" && o.details?.issued === "no";
+const umTag = o => o?.type === "umvisa" ? (umPend(o) ? "⏳ لم تصدر بعد" : "✅ صدرت") : "";
+async function umToggle(o) {
+  const v = umPend(o) ? "" : "no";
+  try { await api.commit([{ col: "ops", id: o.id, data: { details: { ...(o.details || {}), issued: v }, updatedAt: Date.now() }, merge: true }]); toast(v ? "⏳ اتعلّمت: لم تصدر بعد" : "✅ اتعلّمت: صدرت"); }
+  catch (e) { toast(e.message); }
+}
 const DETAILS = {
   ticket: [["pax", "اسم المسافر"], ["mobile", "موبايل المسافر"], ["pnr", "PNR"], ["route", "خط السير"], ["airline", "شركة الطيران"], ["travelDate", "تاريخ السفر", "date"]],
   visa: [["pax", "الاسم"], ["mobile", "الموبايل"], ["country", "الدولة"], ["visaType", "نوع التأشيرة"], ["passport", "رقم الطلب / المرجع"]],
@@ -181,8 +188,8 @@ function entries() {
   const E = [];
   for (const op of S.ops) {
     const ref = op.no, opId = op.id, date = op.date, who = op.details?.pax || "";
-    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: num(l.amount), date: l.date || date, ref, opId, kind: "sale", text: `${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() }));
-    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -num(l.amount), date: l.date || date, ref, opId, kind: "cost", text: `تكلفة ${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() }));
+    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: num(l.amount), date: l.date || date, ref, opId, kind: "sale", um: umPend(op), text: `${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() + (op.type === "umvisa" ? ` (${umPend(op) ? "لم تصدر بعد" : "صدرت"})` : "") }));
+    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -num(l.amount), date: l.date || date, ref, opId, kind: "cost", um: umPend(op), text: `تكلفة ${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() + (op.type === "umvisa" ? ` (${umPend(op) ? "لم تصدر بعد" : "صدرت"})` : "") }));
     (op.pays || []).forEach(p => pushMove(E, p, p.date || date, ref, opId));
     if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -c.amountEGP, date: op.closedDate || date, ref, opId, kind: "comm", text: `عمولة ${TYPES[op.type] || ""} ${who}` }));
   }
@@ -579,11 +586,12 @@ function opsTable(list) {
   const B = balances();
   return `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>النوع</th><th>العميل</th><th>الموظف</th><th>التفاصيل</th><th>البيع ج</th><th>صافي الربح</th><th>الدفع</th><th>الحالة</th></tr>
   ${list.map(o => `<tr class="cl" data-o="${o.id}"><td><b class="n">${esc(o.no)}</b></td><td class="n">${dtm(o.date, o.createdAt)}</td><td>${TYPES[o.type] || ""}</td><td>${esc(accName(o.customer))}</td><td>${esc(staffBy(o.staffId)?.name || "")}</td>
-  <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}</td><td>${N(o.calc?.saleE)}</td><td>${N(netOf(o), netOf(o) < 0 ? "neg" : "pos")}${o.type === "svisa" && o.status !== "closed" && visaMiss(o) ? `<br><small class="mut">متوقع</small>` : ""}</td><td>${payStatus(o, B).html}</td>
+  <td>${esc([o.details?.pax, o.details?.pnr, o.details?.hotel].filter(Boolean).join(" · "))}${o.type === "umvisa" ? ` <button class="btn sm ${umPend(o) ? "o" : "g"}" data-umt="${o.id}" title="اضغط للتغيير">${umTag(o)}</button>` : ""}</td><td>${N(o.calc?.saleE)}</td><td>${N(netOf(o), netOf(o) < 0 ? "neg" : "pos")}${o.type === "svisa" && o.status !== "closed" && visaMiss(o) ? `<br><small class="mut">متوقع</small>` : ""}</td><td>${payStatus(o, B).html}</td>
   <td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`).join("")}</table></div>`;
 }
 function bindRows(root = document) {
   $$("tr[data-o]", root).forEach(r => r.onclick = () => location.hash = "#/op/" + r.dataset.o);
+  $$("[data-umt]", root).forEach(b => b.onclick = e => { e.stopPropagation(); const o = S.ops.find(x => x.id === b.dataset.umt); if (o) umToggle(o); });
   $$("tr[data-a]", root).forEach(r => r.onclick = () => location.hash = "#/acc/" + r.dataset.a);
 }
 
@@ -658,7 +666,7 @@ function viewOpForm(op) {
   const addLine = (k, l) => { $("#" + k).insertAdjacentHTML("beforeend", lineHTML(k, l)); if (k === "pays") fxCalc($("#pays").lastElementChild, "init"); };
   ["sales", "costs", "comms", "pays", "splits"].forEach(k => (op[k] || []).forEach(l => addLine(k, l)));
   fxWire($("#pays"));
-  const drawDet = () => { const t = Q("type").value; const old = readDet(); $("#det").innerHTML = DETAILS[t].map(([k, lb, ty]) => `<div><label>${lb}</label><input name="d_${k}" type="${ty || "text"}" value="${esc(old[k] ?? op.details?.[k] ?? "")}"></div>`).join(""); };
+  const drawDet = () => { const t = Q("type").value; const old = readDet(); $("#det").innerHTML = DETAILS[t].map(([k, lb, ty]) => `<div><label>${lb}</label><input name="d_${k}" type="${ty || "text"}" value="${esc(old[k] ?? op.details?.[k] ?? "")}"></div>`).join("") + (t === "umvisa" ? `<div><label>حالة التأشيرة</label><select name="d_issued"><option value="">✅ صدرت</option><option value="no" ${(old.issued ?? op.details?.issued) === "no" ? "selected" : ""}>⏳ لم تصدر بعد</option></select></div>` : ""); };
   const readDet = () => Object.fromEntries($$("[name^=d_]", fm).map(i => [i.name.slice(2), i.value.trim()]).filter(([, v]) => v));
   drawDet();
   Q("type").onchange = () => { if (Q("type").value !== "svisa") return drawDet(); if (!isNew) { toast("نوع العملية مش بيتغير لتأشيرة سعودي بعد الحفظ — افتح عملية جديدة"); Q("type").value = op.type; return; } S.dirty = false; viewVisaForm({ date: Q("date").value || today(), details: { pax: $("[name=d_pax]", fm)?.value || "", mobile: $("[name=d_mobile]", fm)?.value || "" } }); };
@@ -874,6 +882,7 @@ function viewOp(id) {
   ${opNotesHTML(o.id)}<div class="layout"><div>
    <div class="card"><div class="kv"><div><span>التاريخ والوقت</span>${dtm(o.date, o.createdAt)}${o.closedDate ? ` <small class="mut">· اتقفلت ${esc(o.closedDate)}</small>` : ""}</div><div><span>العميل</span><a href="#/acc/${o.customer}">${esc(cust.name || "—")}</a></div><div><span>موبايل العميل</span><span class="n">${esc(cust.phone || "")}</span></div>
    ${dl.filter(([k]) => o.details?.[k]).map(([k, lb]) => `<div><span>${lb}</span><b>${esc(o.details[k])}</b></div>`).join("")}
+   ${o.type === "umvisa" ? `<div><span>حالة التأشيرة</span><b style="color:${umPend(o) ? "#a35d00" : "#15803d"}">${umTag(o)}</b> <button class="btn sm g" id="umt">${umPend(o) ? "✅ صدرت" : "⏳ لم تصدر بعد"}</button></div>` : ""}
    <div><span>سعر بيع الريال</span>${o.saleRate || "—"}</div><div><span>سعر شراء الريال</span>${o.buyRate || "—"}</div></div>${o.note ? `<p class="mut">ملاحظات: ${esc(o.note)}</p>` : ""}</div>
    <div class="card"><h2>البيع</h2>${lines(o.sales, "على حساب")}</div>
    <div class="card"><h2>التكلفة</h2>${lines(o.costs, "المورد")}</div>
@@ -907,6 +916,7 @@ function viewOp(id) {
     $("#otrips").disabled = false; $("#otrips").textContent = "اعمل التذكيرات من صورة التذكرة";
     tripsFromTicket(o, ds);
   };
+  if ($("#umt")) $("#umt").onclick = () => umToggle(o);
   $("#dl").onclick = async () => {
     if (!confirm(`حذف العملية ${o.no} نهائياً؟`)) return;
     const W = [{ col: "ops", id: o.id, del: true }, ...(o.commIds || []).map(cid => ({ col: "comms", id: cid, del: true })), ...(o.files || []).map(f => ({ col: "accFiles", id: f.id, del: true })), ...(o.tripIds || []).map(t => ({ col: "trips", id: t, del: true }))];
@@ -950,10 +960,11 @@ function printTransfer(t) {
   const k = acc(t.from)?.kind, title = (k === "customer" || k === "company") ? "سند قبض" : (isMoney(k) ? "سند صرف" : "سند تحويل");
   doPrint(receiptShell(title, t.no, t.date, body));
 }
-function printStatement(a, rows, bal) {
-  const body = `<p><b>${esc(a.name)}</b> ${a.phone ? " — " + esc(a.phone) : ""} (${KINDS[a.kind]})</p>
-  <table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>${rows.map(r => `<tr><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td><td>${r.cur === "EGP" ? N(r.amt) : ""}</td><td>${r.cur === "SAR" ? N(r.amt) : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}
-  <tr class="tot"><td colspan="5">الرصيد النهائي (موجب = عليه / سالب = له)</td><td>${N(bal.EGP)}</td><td>${N(bal.SAR)}</td></tr></table>`;
+function printStatement(a, rows, bal, um = { n: 0 }, P = {}) {
+  const body = `<p><b>${esc(a.name)}</b> ${a.phone ? " — " + esc(a.phone) : ""} (${KINDS[a.kind]})${P.from || P.to ? `<br>الفترة: من ${esc(P.from || "البداية")} إلى ${esc(P.to || today())}` : ""}</p>
+  <table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>${rows.map(r => `<tr><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td><td>${r.amt != null && r.cur === "EGP" ? N(r.amt) : ""}</td><td>${r.amt != null && r.cur === "SAR" ? N(r.amt) : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}
+  <tr class="tot"><td colspan="5">الرصيد النهائي (موجب = عليه / سالب = له)</td><td>${N(bal.EGP)}</td><td>${N(bal.SAR)}</td></tr></table>
+  ${um.n ? `<table><tr class="tot"><td>تأشيرات عمرة لم تصدر بعد (${um.n}) — منفصلة للعلم، ومتحسبة في الرصيد</td><td>${[um.EGP ? fmt(Math.abs(um.EGP)) + " جنيه" : "", um.SAR ? fmt(Math.abs(um.SAR)) + " ريال" : ""].filter(Boolean).join(" / ")}</td></tr></table>` : ""}`;
   doPrint(receiptShell("كشف حساب", a.name, today(), body));
 }
 
@@ -1114,7 +1125,7 @@ function viewClose() {
 /* ---------- reports ---------- */
 let repTab = "month";
 function viewReports() {
-  const tabs = [["month", "ملخص الشهر"], ["year", "آخر 12 شهر"], ["top", "أكبر العملاء"], ["past", "المركز المالي السابق"], ["range", "فترة مخصصة"], ["aging", "⏳ أعمار الديون"]];
+  const tabs = [["month", "ملخص الشهر"], ["year", "آخر 12 شهر"], ["top", "أكبر العملاء"], ["past", "المركز المالي السابق"], ["range", "📥 فترة مخصصة / شيت Excel"], ["aging", "⏳ أعمار الديون"]];
   if (window.__repTab) { repTab = window.__repTab; window.__repTab = null; }
   $("#view").innerHTML = `<h1>التقارير</h1><div class="tabs" id="rt">${tabs.map(([k, t]) => `<button data-k="${k}" class="${repTab === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="rb"></div>`;
   $("#rt").onclick = e => { const b = e.target.closest("button"); if (!b) return; repTab = b.dataset.k; viewReports(); };
@@ -1195,14 +1206,37 @@ async function repPast(el) {
   $("#sd").value = snaps[Math.max(0, snaps.length - 8)].id; $("#sd").onchange = show; show();
 }
 
+let accP = { id: "", from: "", to: "" };
+function umSummary(E) {
+  const t = { EGP: 0, SAR: 0, n: new Set() };
+  E.filter(e => e.um && (e.kind === "sale" || e.kind === "cost")).forEach(e => { t[e.cur] += e.amt; t.n.add(e.opId); });
+  return { EGP: r2(t.EGP), SAR: r2(t.SAR), n: t.n.size };
+}
+function stmtCSV(a, rows, P) {
+  const h = ["التاريخ", "المرجع", "البيان", "حالة تأشيرة العمرة", "جنيه", "ريال", "رصيد ج", "رصيد ر"];
+  const L = rows.map(r => { const o = r.opId && S.ops.find(x => x.id === r.opId); return [r.date, r.ref || "", r.text, o && o.type === "umvisa" ? (umPend(o) ? "لم تصدر بعد" : "صدرت") : "", r.amt != null && r.cur === "EGP" ? r.amt : "", r.amt != null && r.cur === "SAR" ? r.amt : "", r.bE, r.bS]; });
+  const csv = "\ufeff" + [[`كشف حساب ${a.name}`, P.from || P.to ? `من ${P.from || "البداية"} إلى ${P.to || today()}` : ""], h, ...L].map(r => r.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+  downloadText(`كشف-${a.name}${P.from || P.to ? `-${P.from || "start"}-${P.to || today()}` : ""}.csv`, csv, "text/csv");
+}
 function viewAcc(id) {
   const a = acc(id); if (!a) { $("#view").innerHTML = `<p>الحساب غير موجود</p>`; return; }
+  if (accP.id !== id) accP = { id, from: "", to: "" };
   const E = entries().filter(e => e.acc === id).sort((x, y) => (x.date || "").localeCompare(y.date || "") || (x.ref || "").localeCompare(y.ref || ""));
   let bE = a.openEGP || 0, bS = a.openSAR || 0;
   const rows = [];
   if (bE || bS) rows.push({ date: "", ref: "", text: "رصيد افتتاحي", cur: bE ? "EGP" : "SAR", amt: bE || bS, bE, bS });
   if (bE && bS) rows.push({ date: "", ref: "", text: "رصيد افتتاحي", cur: "SAR", amt: bS, bE, bS });
   E.forEach(e => { e.cur === "EGP" ? bE += e.amt : bS += e.amt; rows.push({ ...e, bE: r2(bE), bS: r2(bS) }); });
+  let shown = rows;
+  if (accP.from || accP.to) {
+    const f = accP.from, t = accP.to || "9999";
+    const before = rows.filter(r => f && (r.date || "") < f), last = before[before.length - 1];
+    const pE = last ? last.bE : (f ? (a.openEGP || 0) : 0), pS = last ? last.bS : (f ? (a.openSAR || 0) : 0);
+    shown = rows.filter(r => r.date ? r.date >= (f || "") && r.date <= t : !f);
+    if (f) shown.unshift({ date: f, ref: "", text: "رصيد سابق (قبل الفترة)", amt: null, bE: r2(pE), bS: r2(pS) });
+  }
+  const fin = shown.length ? { EGP: shown[shown.length - 1].bE, SAR: shown[shown.length - 1].bS } : { EGP: 0, SAR: 0 };
+  const um = umSummary(E);
   const myOps = S.ops.filter(o => o.customer === id).sort(byNew);
   const sum = (k, f) => r2(E.filter(f).reduce((s, e) => s + (e.cur === k ? Math.abs(e.amt) : 0), 0));
   const isC = a.kind === "customer" || a.kind === "company" || a.kind === "supplier";
@@ -1217,12 +1251,20 @@ function viewAcc(id) {
    <div class="stat"><span>عدد العمليات</span><b>${myOps.length} <small class="mut">(${myOps.filter(o => o.status !== "closed").length} مفتوحة)</small></b></div>` : ""}
   </div><br>
   ${isC ? `<div class="card"><h2>عملياته</h2>${opsTable(myOps)}</div>` : ""}
-  <div class="card"><h2>كشف الحساب</h2><p class="mut" style="font-size:13px">موجب = عليه لنا (أو فلوس داخلة للخزينة) · سالب = له عندنا (أو فلوس خارجة)</p>
-  ${rows.length ? `<div class="tw"><table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>
-  ${[...rows].reverse().map(r => `<tr ${r.opId ? `class="cl" data-o="${r.opId}"` : ""}><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td><td>${r.cur === "EGP" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${r.cur === "SAR" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد حركات</p>`}</div>`;
+  <div class="card"><h2>كشف الحساب</h2>
+  <div class="row" style="gap:8px;align-items:flex-end"><div><label>من</label><input type="date" id="sf" value="${accP.from}"></div><div><label>إلى</label><input type="date" id="st" value="${accP.to}"></div>${accP.from || accP.to ? `<button class="btn g sm" id="sclr">كل الفترات</button>` : ""}<span class="sp"></span><button class="btn g" id="scsv">⬇️ تحميل الكشف Excel</button></div>
+  <p class="mut" style="font-size:13px">موجب = عليه لنا (أو فلوس داخلة للخزينة) · سالب = له عندنا (أو فلوس خارجة)</p>
+  ${shown.length ? `<div class="tw"><table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>
+  ${[...shown].reverse().map(r => `<tr ${r.opId ? `class="cl" data-o="${r.opId}"` : ""}><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}${r.um ? ` <span class="tag open">لم تصدر</span>` : ""}</td><td>${r.amt != null && r.cur === "EGP" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${r.amt != null && r.cur === "SAR" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد حركات${accP.from || accP.to ? " في الفترة دي" : ""}</p>`}
+  ${um.n ? `<div class="card" style="background:#fff7e6;border-color:#f0c36d;margin-top:10px"><h3 style="margin-top:0">⏳ تأشيرات عمرة لم تصدر بعد (${um.n})</h3>
+   <p style="margin:4px 0">قيمتها: <b>${[um.EGP ? fmt(Math.abs(um.EGP)) + " ج" : "", um.SAR ? fmt(Math.abs(um.SAR)) + " ر" : ""].filter(Boolean).join(" / ")}</b> ${um.EGP + um.SAR > 0 ? "عليه" : "له"}</p>
+   <p class="mut" style="font-size:13px;margin:4px 0">المبلغ ده متحسب في الرصيد فوق. الرصيد من غيرها: ${N(r2(bE - um.EGP))} ج${bS || um.SAR ? " / " + fmt(r2(bS - um.SAR)) + " ر" : ""}</p></div>` : ""}</div>`;
   bindRows();
   $("#ed").onclick = () => accountModal(a);
-  $("#ps").onclick = () => printStatement(a, rows, { EGP: r2(bE), SAR: r2(bS) }); $("#wst").onclick = () => waStatement(a);
+  $("#ps").onclick = () => printStatement(a, shown, fin, um, accP);
+  const setP = () => { accP = { id, from: $("#sf").value, to: $("#st").value }; viewAcc(id); };
+  $("#sf").onchange = setP; $("#st").onchange = setP; if ($("#sclr")) $("#sclr").onclick = () => { accP = { id, from: "", to: "" }; viewAcc(id); };
+  $("#scsv").onclick = () => stmtCSV(a, shown, accP); $("#wst").onclick = () => waStatement(a);
   $("#nt").onclick = () => transferModal(isC ? { from: id } : { to: id }); $("#ne").onclick = () => entryModal({ acc: id });
   if ($("#no")) $("#no").onclick = e => { e.preventDefault(); location.hash = "#/op/new"; setTimeout(() => { const i = $("[name=customer]"); if (i) { i.value = accLabel(a); i.dispatchEvent(new Event("change", { bubbles: true })); } }, 50); };
 }
@@ -1704,7 +1746,7 @@ function viewTransfers() {
 let repF = null;
 function rangeReport(el) {
   repF = repF || { from: today().slice(0, 8) + "01", to: today() };
-  el.innerHTML = `<div class="card row"><div><label>من</label><input type="date" id="fr" value="${repF.from}"></div><div><label>إلى</label><input type="date" id="to" value="${repF.to}"></div><span class="sp"></span><button class="btn g" id="csv">تحميل Excel (CSV)</button></div><div id="res"></div>`;
+  el.innerHTML = `<div class="card row"><div><label>من</label><input type="date" id="fr" value="${repF.from}"></div><div><label>إلى</label><input type="date" id="to" value="${repF.to}"></div><div><label>الشيت يشمل</label><select id="xm" style="width:auto"><option value="closed">العمليات اللي اتقفلت في الفترة</option><option value="all">كل العمليات المسجلة في الفترة (مفتوحة ومقفولة)</option></select></div><span class="sp"></span><button class="btn g" id="csv">تحميل Excel (CSV)</button></div><div id="res"></div>`;
   let cur = [];
   const run = () => {
     repF = { from: $("#fr").value, to: $("#to").value };
@@ -1727,10 +1769,12 @@ function rangeReport(el) {
   };
   $("#fr").onchange = run; $("#to").onchange = run;
   $("#csv").onclick = () => {
-    const h = ["رقم القيد", "التاريخ", "تاريخ القفل", "النوع", "العميل", "الاسم", "الموبايل", "PNR", "بيع جنيه", "بيع ريال", "تكلفة جنيه", "تكلفة ريال", "سعر بيع الريال", "سعر شراء الريال", "إجمالي البيع ج", "إجمالي التكلفة ج", "الربح", "العمولات", "الصافي"];
-    const rows = cur.map(o => [o.no, o.date, o.closedDate, TYPES[o.type], accName(o.customer), o.details?.pax, o.details?.mobile, o.details?.pnr, o.calc?.sale?.EGP, o.calc?.sale?.SAR, o.calc?.cost?.EGP, o.calc?.cost?.SAR, o.saleRate, o.buyRate, o.calc?.saleE, o.calc?.costE, o.calc?.profit, o.calc?.commT, o.calc?.net]);
+    const all = $("#xm").value === "all", inR = x => x && x >= repF.from && x <= repF.to;
+    const src = all ? S.ops.filter(o => inR(o.date)).sort((a, b) => (a.date || "").localeCompare(b.date || "")) : cur;
+    const h = ["رقم القيد", "التاريخ", "تاريخ القفل", "الحالة", "النوع", "حالة تأشيرة العمرة", "العميل", "الاسم", "الموبايل", "PNR", "بيع جنيه", "بيع ريال", "تكلفة جنيه", "تكلفة ريال", "سعر بيع الريال", "سعر شراء الريال", "إجمالي البيع ج", "إجمالي التكلفة ج", "الربح", "العمولات", "الصافي"];
+    const rows = src.map(o => [o.no, o.date, o.status === "closed" ? o.closedDate : "", o.status === "closed" ? "مقفولة" : "مفتوحة", TYPES[o.type], o.type === "umvisa" ? (umPend(o) ? "لم تصدر بعد" : "صدرت") : "", accName(o.customer), o.details?.pax, o.details?.mobile, o.details?.pnr, o.calc?.sale?.EGP, o.calc?.sale?.SAR, o.calc?.cost?.EGP, o.calc?.cost?.SAR, o.saleRate, o.buyRate, o.calc?.saleE, o.calc?.costE, o.calc?.profit, o.calc?.commT, o.calc?.net]);
     const csv = "﻿" + [h, ...rows].map(r => r.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `تقرير-${repF.from}-${repF.to}.csv`; a.click();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `${all ? "كل-العمليات" : "تقرير"}-${repF.from}-${repF.to}.csv`; a.click();
   };
   run();
 }
@@ -1971,7 +2015,7 @@ function payroll(m, ops = S.ops, staff = S.staff || []) {
     ops.forEach(o => (o.shares || []).forEach(sh => {
       if (sh.sid !== st.id) return;
       if (o.status === "closed" && monthOf(o.closedDate || o.date) === m) { if (directFixed(o, sh)) direct += sh.amount; else { const v = shAmt(o, sh); done += v; if (v > 0) gains += v; } n++; }
-      else if (o.status !== "closed") exp += shAmt(o, sh);
+      else if (o.status !== "closed") exp += o.type === "svisa" && sh.main ? r2(shAmt(o, sh) - (o.calc?.net || 0) + netOf(o)) : shAmt(o, sh);
     }));
     // losses count exactly like profits: commission = net profit × rate, so a net loss gives a negative commission (deducted from what he's owed).
     // tier rate: from the net profit; if the month is a net loss, the rate of his gross profits that month
@@ -2046,8 +2090,8 @@ function viewStaff() {
   $$("tr[data-st]").forEach(r => r.onclick = () => staffDetail(r.dataset.st));
 }
 function staffDetail(sid) {
-  const st = staffBy(sid), list = S.ops.filter(o => (o.shares || []).some(s => s.sid === sid) && ((o.status === "closed" && monthOf(o.closedDate || o.date) === stM) || o.status !== "closed")).sort(byClose);
-  $("#sd").innerHTML = `<div class="card"><h2>عمليات ${esc(st.name)} — ${monthName(stM)} + المفتوحة</h2>${list.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>اتقفلت</th><th>العميل</th><th>صافي ربح العملية</th><th>نصيبه</th><th>الحالة</th></tr>${list.map(o => { const sh = o.shares.filter(s => s.sid === sid).reduce((a, s) => a + shAmt(o, s), 0); return `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td class="n">${o.status === "closed" ? esc(o.closedDate || "") : "—"}</td><td>${esc(accName(o.customer))}</td><td>${N(o.calc?.net)}</td><td><b>${N(sh)}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
+  const st = staffBy(sid), list = S.ops.filter(o => (o.shares || []).some(s => s.sid === sid) && o.status === "closed" && monthOf(o.closedDate || o.date) === stM).sort(byClose);
+  $("#sd").innerHTML = `<div class="card"><h2>عمليات ${esc(st.name)} — ${monthName(stM)} (المقفولة بس)</h2><p class="mut" style="font-size:13px">العمليات المفتوحة ربحها المتوقع في صفحة "المفتوحة" ومش بيتحسب غير لما تتقفل.</p>${list.length ? `<div class="tw"><table><tr><th>رقم القيد</th><th>التاريخ</th><th>اتقفلت</th><th>العميل</th><th>صافي ربح العملية</th><th>نصيبه</th><th>الحالة</th></tr>${list.map(o => { const sh = o.shares.filter(s => s.sid === sid).reduce((a, s) => a + shAmt(o, s), 0); return `<tr class="cl" data-o="${o.id}"><td class="n">${esc(o.no)}</td><td class="n">${esc(o.date)}</td><td class="n">${o.status === "closed" ? esc(o.closedDate || "") : "—"}</td><td>${esc(accName(o.customer))}</td><td>${N(o.calc?.net)}</td><td><b>${N(sh)}</b></td><td><span class="tag ${o.status === "closed" ? "closed" : "open"}">${o.status === "closed" ? "مقفولة" : "مفتوحة"}</span></td></tr>`; }).join("")}</table></div>` : `<p class="mut">لا يوجد</p>`}</div>`;
   bindRows($("#sd")); $("#sd").scrollIntoView({ behavior: "smooth" });
 }
 function staffModal(st = {}) {
@@ -2867,6 +2911,7 @@ function stmtText(a) {
   if (fE > 0.009 || fS > 0.009) L.push(`المطلوب سداده: ${[fE > 0.009 ? fmt(fE) + " جنيه" : "", fS > 0.009 ? fmt(fS) + " ريال" : ""].filter(Boolean).join(" و ")}`);
   if (fE < -0.009 || fS < -0.009) L.push(`رصيدكم لدينا: ${[fE < -0.009 ? fmt(-fE) + " جنيه" : "", fS < -0.009 ? fmt(-fS) + " ريال" : ""].filter(Boolean).join(" و ")}`);
   if (Math.abs(fE) < 0.01 && Math.abs(fS) < 0.01) L.push("الحساب خالص ✅");
+  const um = umSummary(E); if (um.n) L.push(`⏳ منها تأشيرات عمرة لم تصدر بعد (${um.n}): ${[um.EGP ? fmt(Math.abs(um.EGP)) + " جنيه" : "", um.SAR ? fmt(Math.abs(um.SAR)) + " ريال" : ""].filter(Boolean).join(" و ")}`);
   if (fE > 0.009 || fS > 0.009) L.push("", "يمكن السداد نقداً بالمكتب أو بالتحويل.");
   L.push("", "شاكرين تعاملكم 🌹", "النسيم ترافل");
   return L.join("\n");
