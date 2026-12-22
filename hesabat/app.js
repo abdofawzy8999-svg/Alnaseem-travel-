@@ -16,7 +16,7 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).
 const clean = o => JSON.parse(JSON.stringify(o));
 const CUR = { EGP: "جنيه", SAR: "ريال" };
 const KINDS = { cash: "خزينة نقدية", bank: "بنك / محفظة", custody: "عهدة مع موظف", customer: "عميل فرد", company: "عميل شركة", supplier: "مورد / شركة (بنشتري ونبيع لها)", partner: "موظف / شريك (عمولة)", expense: "مصروفات", investor: "مستثمر", equity: "حقوق ملكية / المالك" };
-const TYPES = { ticket: "تذكرة طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة سياحية الإمارات", umvisa: "تأشيرة عمرة", visa: "تأشيرة لدولة أخرى", hotel: "فندق", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز" };
+const TYPES = { ticket: "تذكرة طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة سياحية الإمارات", umvisa: "تأشيرة عمرة", visa: "تأشيرة لدولة أخرى", hotel: "فندق", train: "قطار الحرمين", umrah: "عمرة / برنامج", fx: "تحويل عملة", other: "أخرى", shop: "زيادة / عجز" };
 const MODES = { profit: "% من الربح", sale: "% من البيع", fixed: "مبلغ ثابت" };
 const umPend = o => !!o && o.type === "umvisa" && o.details?.issued === "no";
 const umTag = o => o?.type === "umvisa" ? (umPend(o) ? "⏳ لم تصدر بعد" : "✅ صدرت") : "";
@@ -30,6 +30,7 @@ const DETAILS = {
   visa: [["pax", "الاسم"], ["mobile", "الموبايل"], ["country", "الدولة"], ["visaType", "نوع التأشيرة"], ["passport", "رقم الطلب / المرجع"]],
   uaevisa: [["pax", "الاسم"], ["mobile", "الموبايل"], ["visaType", "نوع التأشيرة"], ["passport", "رقم الطلب / المرجع"]],
   umvisa: [["pax", "الاسم"], ["mobile", "الموبايل"], ["visaType", "نوع التأشيرة"], ["passport", "رقم الطلب / المرجع"]],
+  train: [["pax", "اسم الراكب / الركاب"], ["mobile", "الموبايل"], ["route", "من ← إلى (مثلاً مكة ← المدينة)"], ["travelDate", "تاريخ الرحلة", "date"], ["trainTime", "ميعاد القطار"], ["seatClass", "الدرجة"], ["pnr", "رقم الحجز"]],
   hotel: [["pax", "اسم النزيل"], ["mobile", "الموبايل"], ["hotel", "الفندق"], ["city", "المدينة"], ["checkIn", "دخول", "date"], ["checkOut", "خروج", "date"]],
   umrah: [["pax", "الاسم"], ["mobile", "الموبايل"], ["program", "البرنامج"], ["travelDate", "تاريخ السفر", "date"]],
   fx: [["fxAmount", "المبلغ المحوّل"], ["buyRate", "سعر الشراء"], ["sellRate", "سعر البيع"], ["desc", "بيان"]],
@@ -1323,15 +1324,15 @@ function aiModal() {
 function aiPrompt(text) {
   const list = [...S.accounts].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)).slice(0, 400).map(a => a.phone ? `${a.name}|${a.phone}|${a.kind}` : `${a.name}||${a.kind}`).join("\n");
   return `You are the data-entry assistant of an Egyptian travel agency accounting system (النسيم - إبتاح ترافيل). Today is ${today()}.
-Read the user's Arabic (Egyptian) message and/or the attached image (ticket, visa, hotel voucher, bank/InstaPay receipt) and return ONLY JSON.
+Read the user's Arabic (Egyptian) message and/or the attached image (ticket, visa, hotel voucher, bank/InstaPay receipt) and return ONLY JSON. type "train" = Haramain high-speed train booking (قطار الحرمين / قطار مكة المدينة); trainTime = departure time, seatClass = class.
 Currencies: "EGP" (جنيه/ج/مصري) or "SAR" (ريال/ر/سعودي). Numbers in western digits.
 Staff members: ${(S.staff || []).map(x => x.name).join("، ") || "(none)"}. "employee" = the staff member the booking is for ("باسم احمد"، "حجز ابتسام"); "splits" = another staff member who gets "X%" of the profit or a fixed amount from it.
 Existing accounts (name|phone|kind). When a person/company/treasury in the message matches one of these, use EXACTLY that name; otherwise write the new name as said:
 ${list || "(none yet)"}
 Kinds: cash=treasury, bank=bank/wallet, custody=money held by an employee, customer, company=corporate customer, supplier, partner=commission earner, expense.
 Return one of:
-{"kind":"op","type":"ticket|visa|hotel|umrah|other","date":"YYYY-MM-DD","customer":{"name":"","phone":""},
- "details":{"pax":"","mobile":"","pnr":"","route":"","airline":"","travelDate":"","visaType":"","passport":"","hotel":"","city":"","checkIn":"","checkOut":"","program":"","desc":""},
+{"kind":"op","type":"ticket|visa|hotel|train|umrah|other","date":"YYYY-MM-DD","customer":{"name":"","phone":""},
+ "details":{"pax":"","mobile":"","pnr":"","route":"","airline":"","travelDate":"","visaType":"","passport":"","hotel":"","city":"","checkIn":"","checkOut":"","program":"","trainTime":"","seatClass":"","desc":""},
  "saleRate":0,"buyRate":0,
  "sales":[{"account":"<who pays us, default the customer>","cur":"EGP|SAR","amount":0,"note":""}],
  "costs":[{"account":"<supplier we buy from>","cur":"EGP|SAR","amount":0,"note":""}],
