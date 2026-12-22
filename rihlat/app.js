@@ -814,7 +814,7 @@ function workCalc(st, ops, own = false) {
   // seller's share = net minus other staff shares, except the visa executor's fixed amount (paid by the company)
   const amt = (o, x) => !x.main ? (+x.amount || 0) : (o.calc && o.calc.net != null ? +o.calc.net : (o.shares || []).reduce((a, y) => a + (+y.amount || 0), 0)) - (o.shares || []).filter(y => y.split && !isDirect(o, y)).reduce((a, y) => a + (+y.amount || 0), 0);
   const mine = o => (o.shares || []).filter(x => !sid || x.sid === sid).reduce((a, x) => a + amt(o, x), 0);
-  const inMonth = o => o.status === "closed" ? mOf(o.closedDate || o.date) === workMonth : mOf(o.date) <= workMonth;
+  const inMonth = o => o.status === "closed" && mOf(o.closedDate || o.date) === workMonth;
   const list = ops.filter(o => (own || !sid || (o.shares || []).some(x => x.sid === sid) || o.staffId === sid) && inMonth(o)).sort((a, b) => { const k = o => o.status === "closed" ? (o.closedDate || o.date || "") : (o.date || ""); return k(b).localeCompare(k(a)) || (b.createdAt || 0) - (a.createdAt || 0); });
   const part = (o, d) => (o.shares || []).filter(x => (!sid || x.sid === sid) && !!isDirect(o, x) === d).reduce((a, x) => a + amt(o, x), 0);
   const closed = list.filter(o => o.status === "closed");
@@ -848,7 +848,7 @@ function drawWork() {
       ${rows.map(({ s, r }) => `<div class="trip" data-who="staff:${esc(s.id)}" style="cursor:pointer">
         <div class="route" style="display:flex;justify-content:space-between"><span>${esc(s.name)}</span><span>${nf(r.total)} ج</span></div>
         <div class="small muted">المرتب ${nf(r.salary)} · العمولة ${nf(r.comm)}${r.pct ? ` (${r.pct}%)` : ""}${r.direct ? ` منها ${nf(r.direct)} ثابت تنفيذ` : ""}${r.adjList.length ? ` · مكافآت/خصومات ${nf(r.adjSum)}` : ""}</div>
-        <div class="small muted">ربح العمليات المقفولة ${nf(r.done)} · مفتوح ${nf(r.exp)} · ${r.list.length} عملية</div></div>`).join("")}
+        <div class="small muted">ربح العمليات المقفولة ${nf(r.done)} · ${r.list.length} عملية مقفولة</div></div>`).join("")}
       <div class="panel" style="padding:10px;margin-top:8px"><div class="small muted">إجمالي المستحق للموظفين (مرتبات + عمولات ± مكافآت وخصومات)</div><b style="font-size:1.3rem">${nf(sum("total"))} ج</b></div>
       <p class="small muted">دوس على أي موظف عشان تشوف عملياته. الأرقام تقديرية، والنهائي من قفلة الشهر في سيستم الحسابات.</p>`;
     bind();
@@ -865,8 +865,7 @@ function drawWork() {
       <div class="panel" style="padding:10px"><div class="small muted">${me ? "عمولتي" : "العمولة"}${pct ? ` (${pct}%)` : ""}</div><b style="font-size:1.2rem">${nf(comm)} ج</b>${direct ? `<div class="small muted">منها ${nf(direct)} ثابت تنفيذ تأشيرات (كامل)</div>` : ""}${next ? `<div class="small muted">فاضل ${nf(next[0] - done)} ج ربح وتوصل ${next[1]}%</div>` : ""}</div>
       ${adjList.length ? `<div class="panel" style="padding:10px"><div class="small muted">مكافآت / خصومات</div><b style="font-size:1.2rem;color:${adjSum < 0 ? "#ff6b6b" : "inherit"}">${adjSum > 0 ? "+" : ""}${nf(adjSum)} ج</b>${adjList.map(a => `<div class="small muted">${esc(a.note || "")}: ${nf(a.amount)}</div>`).join("")}</div>` : ""}
       <div class="panel" style="padding:10px;border-color:var(--accent)"><div class="small muted">الإجمالي المستحق (مرتب + عمولة${adjList.length ? " ± مكافآت وخصومات" : ""})</div><b style="font-size:1.4rem">${nf(total)} ج</b></div>
-      <div class="panel" style="padding:10px"><div class="small muted">عمليات مفتوحة (${me ? "نصيبي" : "نصيبه"} المتوقع)</div><b>${nf(exp)} ج</b></div>
-      <div class="panel" style="padding:10px"><div class="small muted">عدد العمليات</div><b>${list.length}</b></div>
+      <div class="panel" style="padding:10px"><div class="small muted">عدد العمليات المقفولة</div><b>${list.length}</b></div>
     </div>
     <p class="small muted">الأرقام تقديرية، والمستحق النهائي بيتحسب في قفلة الشهر من سيستم الحسابات.</p>
     ${list.length ? list.map(o => `<div class="trip" data-op="${esc(o.id)}" style="cursor:pointer"><div class="route">${esc(o.no || "")} · ${esc(OP_TYPES[o.type] || o.type || "")} · ${esc(o.custName || (o.details && o.details.pax) || "")}</div>
