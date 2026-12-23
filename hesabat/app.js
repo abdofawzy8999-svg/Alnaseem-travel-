@@ -189,8 +189,8 @@ function entries() {
   const E = [];
   for (const op of S.ops) {
     const ref = op.no, opId = op.id, date = op.date, who = op.details?.pax || "";
-    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: num(l.amount), date: l.date || date, ref, opId, kind: "sale", um: umPend(op), text: `${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() + (op.type === "umvisa" ? ` (${umPend(op) ? "لم تصدر بعد" : "صدرت"})` : "") }));
-    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -num(l.amount), date: l.date || date, ref, opId, kind: "cost", um: umPend(op), text: `تكلفة ${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim() + (op.type === "umvisa" ? ` (${umPend(op) ? "لم تصدر بعد" : "صدرت"})` : "") }));
+    (op.sales || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: num(l.amount), date: l.date || date, ref, opId, kind: "sale", um: umPend(op), text: `${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim(), ust: op.type === "umvisa" ? (umPend(op) ? "⏳ لم تصدر بعد" : "✅ صدرت") : "" }));
+    (op.costs || []).forEach(l => l.acc && E.push({ acc: l.acc, cur: l.cur, amt: -num(l.amount), date: l.date || date, ref, opId, kind: "cost", um: umPend(op), text: `تكلفة ${TYPES[op.type] || ""} ${who} ${l.note || ""}`.trim(), ust: op.type === "umvisa" ? (umPend(op) ? "⏳ لم تصدر بعد" : "✅ صدرت") : "" }));
     (op.pays || []).forEach(p => pushMove(E, p, p.date || date, ref, opId));
     if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -c.amountEGP, date: op.closedDate || date, ref, opId, kind: "comm", text: `عمولة ${TYPES[op.type] || ""} ${who}` }));
   }
@@ -963,9 +963,9 @@ function printTransfer(t) {
 }
 function printStatement(a, rows, bal, um = { n: 0 }, P = {}) {
   const body = `<p><b>${esc(a.name)}</b> ${a.phone ? " — " + esc(a.phone) : ""} (${KINDS[a.kind]})${P.from || P.to ? `<br>الفترة: من ${esc(P.from || "البداية")} إلى ${esc(P.to || today())}` : ""}</p>
-  <table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>${rows.map(r => `<tr><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td><td>${r.amt != null && r.cur === "EGP" ? N(r.amt) : ""}</td><td>${r.amt != null && r.cur === "SAR" ? N(r.amt) : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}
-  <tr class="tot"><td colspan="5">الرصيد النهائي (موجب = عليه / سالب = له)</td><td>${N(bal.EGP)}</td><td>${N(bal.SAR)}</td></tr></table>
-  ${um.n ? `<table><tr class="tot"><td>تأشيرات عمرة لم تصدر بعد (${um.n}) — منفصلة للعلم، ومتحسبة في الرصيد</td><td>${[um.EGP ? fmt(Math.abs(um.EGP)) + " جنيه" : "", um.SAR ? fmt(Math.abs(um.SAR)) + " ريال" : ""].filter(Boolean).join(" / ")}</td></tr></table>` : ""}`;
+  <table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th>${um.all ? "<th>التأشيرة</th>" : ""}<th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>${rows.map(r => `<tr><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td>${um.all ? `<td style="white-space:nowrap">${r.ust ? r.ust.slice(2) : ""}</td>` : ""}<td>${r.amt != null && r.cur === "EGP" ? N(r.amt) : ""}</td><td>${r.amt != null && r.cur === "SAR" ? N(r.amt) : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}
+  <tr class="tot"><td colspan="${um.all ? 6 : 5}">الرصيد النهائي (موجب = عليه / سالب = له)</td><td>${N(bal.EGP)}</td><td>${N(bal.SAR)}</td></tr></table>
+  ${um.all ? `<table><tr class="tot"><td>تأشيرات عمرة لم تصدر بعد: ${um.n} من ${um.all} — منفصلة للعلم، ومتحسبة في الرصيد</td><td>${um.n ? [um.EGP ? fmt(Math.abs(um.EGP)) + " جنيه" : "", um.SAR ? fmt(Math.abs(um.SAR)) + " ريال" : ""].filter(Boolean).join(" / ") : "0 — كلها صدرت"}</td></tr></table>` : ""}`;
   doPrint(receiptShell("كشف حساب", a.name, today(), body));
 }
 
@@ -1209,9 +1209,9 @@ async function repPast(el) {
 
 let accP = { id: "", from: "", to: "" };
 function umSummary(E) {
-  const t = { EGP: 0, SAR: 0, n: new Set() };
-  E.filter(e => e.um && (e.kind === "sale" || e.kind === "cost")).forEach(e => { t[e.cur] += e.amt; t.n.add(e.opId); });
-  return { EGP: r2(t.EGP), SAR: r2(t.SAR), n: t.n.size };
+  const t = { EGP: 0, SAR: 0, n: new Set(), all: new Set() };
+  E.filter(e => e.ust && (e.kind === "sale" || e.kind === "cost")).forEach(e => { t.all.add(e.opId); if (e.um) { t[e.cur] += e.amt; t.n.add(e.opId); } });
+  return { EGP: r2(t.EGP), SAR: r2(t.SAR), n: t.n.size, all: t.all.size };
 }
 function stmtCSV(a, rows, P) {
   const h = ["التاريخ", "المرجع", "البيان", "حالة تأشيرة العمرة", "جنيه", "ريال", "رصيد ج", "رصيد ر"];
@@ -1255,10 +1255,10 @@ function viewAcc(id) {
   <div class="card"><h2>كشف الحساب</h2>
   <div class="row" style="gap:8px;align-items:flex-end"><div><label>من</label><input type="date" id="sf" value="${accP.from}"></div><div><label>إلى</label><input type="date" id="st" value="${accP.to}"></div>${accP.from || accP.to ? `<button class="btn g sm" id="sclr">كل الفترات</button>` : ""}<span class="sp"></span><button class="btn g" id="scsv">⬇️ تحميل الكشف Excel</button></div>
   <p class="mut" style="font-size:13px">موجب = عليه لنا (أو فلوس داخلة للخزينة) · سالب = له عندنا (أو فلوس خارجة)</p>
-  ${shown.length ? `<div class="tw"><table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>
-  ${[...shown].reverse().map(r => `<tr ${r.opId ? `class="cl" data-o="${r.opId}"` : ""}><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}${r.um ? ` <span class="tag open">لم تصدر</span>` : ""}</td><td>${r.amt != null && r.cur === "EGP" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${r.amt != null && r.cur === "SAR" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد حركات${accP.from || accP.to ? " في الفترة دي" : ""}</p>`}
-  ${um.n ? `<div class="card" style="background:#fff7e6;border-color:#f0c36d;margin-top:10px"><h3 style="margin-top:0">⏳ تأشيرات عمرة لم تصدر بعد (${um.n})</h3>
-   <p style="margin:4px 0">قيمتها: <b>${[um.EGP ? fmt(Math.abs(um.EGP)) + " ج" : "", um.SAR ? fmt(Math.abs(um.SAR)) + " ر" : ""].filter(Boolean).join(" / ")}</b> ${um.EGP + um.SAR > 0 ? "عليه" : "له"}</p>
+  ${shown.length ? `<div class="tw"><table><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th>${um.all ? "<th>التأشيرة</th>" : ""}<th>جنيه</th><th>ريال</th><th>رصيد ج</th><th>رصيد ر</th></tr>
+  ${[...shown].reverse().map(r => `<tr ${r.opId ? `class="cl" data-o="${r.opId}"` : ""}><td class="n">${esc(r.date)}</td><td class="n">${esc(r.ref || "")}</td><td>${esc(r.text)}</td>${um.all ? `<td style="white-space:nowrap;color:${r.um ? "#a35d00" : "#15803d"}"><b>${r.ust || ""}</b></td>` : ""}<td>${r.amt != null && r.cur === "EGP" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${r.amt != null && r.cur === "SAR" ? N(r.amt, r.amt < 0 ? "neg" : "") : ""}</td><td>${N(r.bE)}</td><td>${N(r.bS)}</td></tr>`).join("")}</table></div>` : `<p class="mut">لا توجد حركات${accP.from || accP.to ? " في الفترة دي" : ""}</p>`}
+  ${um.all ? `<div class="card" style="background:#fff7e6;border-color:#f0c36d;margin-top:10px"><h3 style="margin-top:0">⏳ تأشيرات عمرة لم تصدر بعد: ${um.n} من ${um.all}</h3>
+   <p style="margin:4px 0">قيمتها: <b>${um.n ? [um.EGP ? fmt(Math.abs(um.EGP)) + " ج" : "", um.SAR ? fmt(Math.abs(um.SAR)) + " ر" : ""].filter(Boolean).join(" / ") + (um.EGP + um.SAR > 0 ? " عليه" : " له") : "0 — كل التأشيرات صدرت ✅"}</b></p>
    <p class="mut" style="font-size:13px;margin:4px 0">المبلغ ده متحسب في الرصيد فوق. الرصيد من غيرها: ${N(r2(bE - um.EGP))} ج${bS || um.SAR ? " / " + fmt(r2(bS - um.SAR)) + " ر" : ""}</p></div>` : ""}</div>`;
   bindRows();
   $("#ed").onclick = () => accountModal(a);
@@ -2902,7 +2902,7 @@ function stmtText(a) {
   let list = rows.slice(start), pE = start ? 0 : (a.openEGP || 0), pS = start ? 0 : (a.openSAR || 0);
   if (list.length > 20) { const c = list[list.length - 21]; pE = c.bE; pS = c.bS; list = list.slice(-20); }
   const cur = c => c === "SAR" ? "ريال" : "جنيه", side = v => v > 0 ? "عليكم" : "لكم";
-  const desc = e => e.kind === "pay" ? (e.amt < 0 ? "دفعة مستلمة منكم" : "مبلغ محوّل لكم") : e.kind === "manual" ? (e.text.replace(/^قيد (عليه|له):\s*/, "") || "قيد") : e.kind === "comm" ? "عمولة" : e.text;
+  const desc = e => e.kind === "pay" ? (e.amt < 0 ? "دفعة مستلمة منكم" : "مبلغ محوّل لكم") : e.kind === "manual" ? (e.text.replace(/^قيد (عليه|له):\s*/, "") || "قيد") : e.kind === "comm" ? "عمولة" : e.text + (e.ust ? ` (${e.ust.slice(2)})` : "");
   const L = ["السلام عليكم ورحمة الله 🌹", "كشف حساب — النسيم ترافل", `حتى تاريخ ${today()}`, ""];
   if (pE || pS) L.push(`رصيد سابق: ${[pE ? `${fmt(Math.abs(pE))} جنيه ${side(pE)}` : "", pS ? `${fmt(Math.abs(pS))} ريال ${side(pS)}` : ""].filter(Boolean).join(" و ")}`);
   list.forEach(e => L.push(`▪️ ${e.date || ""} — ${desc(e)}: ${fmt(Math.abs(e.amt))} ${cur(e.cur)} ${side(e.amt)}`));
