@@ -1,4 +1,5 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
+import * as CH from "../hesabat/chat.js?v=1";
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
@@ -104,8 +105,9 @@ function show(id) { ["v-boot", "v-login", "v-wait", "v-app"].forEach(v => $("#" 
 let toastT;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 4500); }
 function setTab(name) {
-  ["queue", "add", "trips", "work", "settings"].forEach(n => { $("#t-" + n).hidden = n !== name; });
+  ["queue", "chat", "add", "trips", "work", "settings"].forEach(n => { $("#t-" + n).hidden = n !== name; });
   if (name === "work") loadWork();
+  if (name === "chat") openChat();
   document.querySelectorAll(".nav button").forEach(b => { if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   $("#scope-box").hidden = !isAdmin || !(name === "queue" || name === "trips");
   scrollTo({ top: 0 });
@@ -326,7 +328,8 @@ function afterEnter() {
   $("#team-box").hidden = !isAdmin;
   if (isAdmin) watchTeam();
   const startTab = (location.hash || "#queue").slice(1);
-  setTab(["queue", "add", "trips", "work", "settings"].includes(startTab) ? startTab : "queue");
+  setTab(["queue", "chat", "add", "trips", "work", "settings"].includes(startTab) ? startTab : "queue");
+  startChatBadge();
   setupPushUi();
   setupInstallUi();
 }
@@ -927,4 +930,26 @@ function printInvoice(o) {
   const w = window.open("", "_blank");
   if (!w) { toast("افتح السماح بالنوافذ المنبثقة عشان تطلع الفاتورة"); return; }
   w.document.open(); w.document.write(html); w.document.close();
+}
+
+/* ---------------- 💬 جروب الحسابات (shared with the accounting system: ../hesabat/chat.js) ---------------- */
+let chatUI = null, chatStore = null, chatBadgeOn = false;
+const getChatStore = () => chatStore = chatStore || CH.fireStore(F, db);
+function chatName() { return (team[myEmail] && team[myEmail].name) || (me && me.displayName) || myEmail.split("@")[0]; }
+function openChat() {
+  CH.markSeen(myEmail); const b = $("#chat-badge"); if (b) b.hidden = true;
+  if (chatUI && $("#chat-box .tc")) return;
+  const top = (document.querySelector("header")?.offsetHeight || 60) + (document.querySelector(".nav")?.offsetHeight || 64) + 28;
+  $("#chat-box").style.setProperty("--tc-top", top + "px");
+  chatUI = CH.mountChat($("#chat-box"), {
+    store: getChatStore(), me: { email: myEmail, name: chatName() }, toast,
+    ai: async parts => (await generateWithFallback(parts)).response.text(),
+    canApprove: false,
+    approveHint: isAdmin ? `<a href="../hesabat/#/chat" target="_blank">افتح الجروب في نظام الحسابات عشان تعتمد ←</a>` : ""
+  });
+  setInterval(() => { if (!$("#t-chat").hidden) CH.markSeen(myEmail); }, 5000);
+}
+function startChatBadge() {
+  if (chatBadgeOn || !myEmail) return; chatBadgeOn = true;
+  try { CH.watchUnread(getChatStore(), myEmail, n => { const b = $("#chat-badge"); if (!b) return; const show = n && $("#t-chat").hidden; b.hidden = !show; b.textContent = n; }); } catch (e) { }
 }
