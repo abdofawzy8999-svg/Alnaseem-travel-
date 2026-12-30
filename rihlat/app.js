@@ -1,5 +1,5 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
-import * as CH from "../hesabat/chat.js?v=1";
+import * as CH from "../hesabat/chat.js?v=2";
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
@@ -28,8 +28,9 @@ async function getModel(name) {
 }
 // hard time limits: the SDK timeout doesn't always fire on mobile, so we race it ourselves
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout " + ms)), ms))]);
-async function generateWithFallback(parts, deadlineMs = 75000) {
-  const names = (CFG.aiModels || ["gemini-flash-lite-latest", "gemini-flash-latest"]).filter(n => !/3\.8/.test(n));
+async function generateWithFallback(parts, deadlineMs = 75000, smart = false) {
+  let names = (CFG.aiModels || ["gemini-flash-lite-latest", "gemini-flash-latest"]).filter(n => !/3\.8/.test(n));
+  if (smart) names = [...names].sort((a, b) => /lite/.test(a) - /lite/.test(b));
   const end = Date.now() + deadlineMs;
   let lastErr;
   for (const name of names) {
@@ -943,7 +944,7 @@ function openChat() {
   $("#chat-box").style.setProperty("--tc-top", top + "px");
   chatUI = CH.mountChat($("#chat-box"), {
     store: getChatStore(), me: { email: myEmail, name: chatName() }, toast,
-    ai: async parts => (await generateWithFallback(parts)).response.text(),
+    ai: async (parts, opt) => (await generateWithFallback(parts, 80000, !!(opt && opt.smart))).response.text(),
     canApprove: false,
     approveHint: isAdmin ? `<a href="../hesabat/#/chat" target="_blank">افتح الجروب في نظام الحسابات عشان تعتمد ←</a>` : ""
   });
