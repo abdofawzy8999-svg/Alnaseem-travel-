@@ -97,7 +97,8 @@ If the sender is the owner/accountant giving an instruction to staff or to you, 
 Your jobs for the NEW message (use the history for context):
 1) Turn every financial entry into structured items. The accountant (مروان أو عبدالرحمن) must approve each item before it is recorded — say so briefly ("اتبعت للمراجعة").
    If the new message completes or corrects an entry from an earlier card in the history, return the COMPLETE merged item with "replaces":"<that card id>".
-2) If something essential is missing, still return what you have AND ask the sender (by name) exactly for what is missing. Essential: for an operation — type, customer/passenger name, sale price, cost and the supplier (unless they say the cost is not known yet), and who paid what to which treasury/account if money was received; for a transfer/payment — amount, from, to.
+2) ASK, NEVER GUESS: if anything essential is missing or unclear (a number, a name that could be two accounts, which treasury, the currency, the rate, who paid), still return what you have with "unclear" listing it, AND in "reply" mention the person as @<name> and ask short numbered questions, e.g. «@احمد محتاج منك: 1) سعر البيع كام؟ 2) الكاش اتحط في أنهي خزنة؟». Ask the person who wrote the entry (or the staff member it belongs to). Ask only what is really needed, max 3 questions.
+   When someone answers your questions, return the complete item with "replaces" = the card that was waiting, and say thanks briefly. Essential: for an operation — type, customer/passenger name, sale price, cost and the supplier (unless they say the cost is not known yet), and who paid what to which treasury/account if money was received; for a transfer/payment — amount, from, to.
 3) If the sender asks where/to whom to send or deposit money («عايز احول 20 الف احولهم فين», «العميل هيحول 5000 على انهي حساب», «معايا كاش اوديه فين») → action "advice" with amount and cur. The system computes the split between our accounts and suggests creditors; you write nothing else.
 4) If they ask you something (a question about how to write an entry, etc.) → action "reply". If the message is chit-chat, greetings, or not for you → action "none", reply "".
 Never invent numbers or names. Numbers in western digits. Currencies: "EGP" (جنيه/ج) or "SAR" (ريال/ر).
@@ -287,6 +288,24 @@ export function mountChat(root, o) {
     const stale = S.msgs.filter(m => m.by !== "ai" && (m.ai === "wait" && Date.now() - m.at > 90000 && Date.now() - m.at < 864e5) && !S.busy.has(m.id));
     for (const m of stale.slice(0, 3)) { try { await o.store.update(m.id, { ai: "run", aiBy: o.me.email }); await runAI(m); } catch (e) { } }
   }
+  // ⏰ follow-up: a card with open questions and no answer from that person after 2 hours → remind him once (again after 24h)
+  let remindAt = 0;
+  async function remind() {
+    if (Date.now() - remindAt < 25000) return; remindAt = Date.now();
+    const H2 = 2 * 3600e3, D = 864e5;
+    for (const m of S.msgs) {
+      const c = m.card; if (!c || c.status !== "pending" || !c.j?.unclear) continue;
+      if (!(o.canApprove || c.from === o.me.email)) continue;
+      const last = c.reminded || m.at, wait = c.reminded ? D : H2;
+      if (Date.now() - last < wait || Date.now() - m.at > 3 * D) continue;
+      if (S.msgs.some(x => x.at > m.at && x.by === c.from)) continue; // he already wrote something after the card
+      try {
+        await o.store.update(m.id, { card: { reminded: Date.now() } });
+        await post({ replyTo: m.id, text: `⏰ @${c.fromName || ""} لسه مستني منك علشان أكمّل العملية دي:\n${c.j.unclear}\n(${cardSummary(c.j).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)})` });
+      } catch (e) { }
+      break; // one reminder per minute at most
+    }
+  }
   const tm = t => new Date(t).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" });
   const dy = t => new Date(t).toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" });
   function bubble(m) {
@@ -301,7 +320,8 @@ export function mountChat(root, o) {
        <div class="tm">${tm(m.at)}</div></div>`;
     }
     const wait = !ai && (m.ai === "wait" || m.ai === "run") && (S.busy.has(m.id) || Date.now() - m.at < 120000);
-    return `<div class="tc-m ${mine ? "me" : ""} ${ai ? "ai" : ""}" data-id="${m.id}">${mine && !ai ? "" : `<div class="nm">${esc(m.name || m.by)}</div>`}${m.img ? `<img src="${m.img}" alt="">` : ""}${esc(m.text || "")}${m.advice ? `<br><button class="tc-cp" data-cp="${m.id}">📋 نسخ</button>` : ""}<div class="tm">${tm(m.at)}${m._pending ? " · 🕓 لسه بتتبعت (النت ضعيف)" : ""}${wait ? " · 🤖 بيقرا…" : m.ai === "err" ? ` · <a href="#" data-re="${m.id}">🤖 ماقدرش يقرا — حاول تاني</a>` : !ai && (m.ai === "wait" || m.ai === "run") && !S.busy.has(m.id) && Date.now() - m.at > 120000 ? ` · <a href="#" data-re="${m.id}">🤖 ماردّش — دوس هنا يقرا تاني</a>` : ""}</div></div>`;
+    const tagged = ai && o.me.name && String(m.text || "").includes("@" + o.me.name);
+    return `<div class="tc-m ${mine ? "me" : ""} ${ai ? "ai" : ""}" data-id="${m.id}"${tagged ? ' style="border:2px solid #f39200"' : ""}>${mine && !ai ? "" : `<div class="nm">${esc(m.name || m.by)}</div>`}${m.img ? `<img src="${m.img}" alt="">` : ""}${esc(m.text || "")}${m.advice ? `<br><button class="tc-cp" data-cp="${m.id}">📋 نسخ</button>` : ""}<div class="tm">${tm(m.at)}${m._pending ? " · 🕓 لسه بتتبعت (النت ضعيف)" : ""}${wait ? " · 🤖 بيقرا…" : m.ai === "err" ? ` · <a href="#" data-re="${m.id}">🤖 ماقدرش يقرا — حاول تاني</a>` : !ai && (m.ai === "wait" || m.ai === "run") && !S.busy.has(m.id) && Date.now() - m.at > 120000 ? ` · <a href="#" data-re="${m.id}">🤖 ماردّش — دوس هنا يقرا تاني</a>` : ""}</div></div>`;
   }
   function draw() {
     const atBottom = L.scrollHeight - L.scrollTop - L.clientHeight < 80;
@@ -326,9 +346,9 @@ export function mountChat(root, o) {
   const unsub = o.store.watch((msgs, err, meta) => {
     const hd = root.querySelector(".tc-hd small"); if (hd && meta) hd.textContent = meta.fromCache ? "— ⚠️ مش متصل بالسيرفر دلوقتي" : `— الكل + ${AI_NAME}`;
     if (!msgs) { L.innerHTML = `<div class="tc-empty">⚠️ مش قادر يفتح الجروب${err ? ` (${esc(err.code || err.message)})` : ""}.<br>لو أول مرة: لازم قواعد Firestore تسمح بمجموعة teamChat.</div>`; return; }
-    S.msgs = msgs; draw(); sweep();
+    S.msgs = msgs; draw(); sweep(); remind();
   });
-  const tick = setInterval(() => { if (!root.isConnected) { clearInterval(tick); unsub && unsub(); return; } draw(); }, 30000);
+  const tick = setInterval(() => { if (!root.isConnected) { clearInterval(tick); unsub && unsub(); return; } draw(); remind(); }, 30000);
   setTimeout(() => T.focus(), 50);
   return {
     destroy() { clearInterval(tick); unsub && unsub(); },
