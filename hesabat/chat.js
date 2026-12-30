@@ -16,7 +16,7 @@ export function fireStore(F, db) {
   return {
     watch(cb, n = 80) {
       const q = F.query(F.collection(db, CHAT_COL), F.orderBy("at", "desc"), F.limit(n));
-      return F.onSnapshot(q, s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })).reverse()), e => cb(null, e));
+      return F.onSnapshot(q, { includeMetadataChanges: true }, s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), _pending: d.metadata.hasPendingWrites })).reverse(), null, s.metadata), e => cb(null, e));
     },
     newId: () => F.doc(F.collection(db, CHAT_COL)).id,
     set: (id, d) => F.setDoc(F.doc(db, CHAT_COL, id), d),
@@ -220,7 +220,8 @@ export function mountChat(root, o) {
     const id = o.store.newId(), d = { at: Date.now(), by: o.me.email, name: o.me.name, text, ai: "wait" };
     if (S.img) d.img = S.img;
     T.value = ""; T.style.height = "auto"; S.img = null; P.hidden = true;
-    try { await o.store.set(id, d); } catch (e) { toast("الرسالة ما اتبعتتش: " + (e.message || e)); T.value = text; return; }
+    // don't wait for the server to confirm (on a weak connection that can take minutes) — the AI starts right away
+    o.store.set(id, d).catch(e => toast("الرسالة ما اتبعتتش: " + (e.message || e)));
     runAI({ id, ...d });
   }
   async function post(d) { const id = o.store.newId(); await o.store.set(id, { at: Date.now(), by: "ai", via: o.me.email, name: AI_NAME, ...d }); return id; }
@@ -282,7 +283,7 @@ export function mountChat(root, o) {
        <div class="tm">${tm(m.at)}</div></div>`;
     }
     const wait = !ai && (m.ai === "wait" || m.ai === "run") && (S.busy.has(m.id) || Date.now() - m.at < 120000);
-    return `<div class="tc-m ${mine ? "me" : ""} ${ai ? "ai" : ""}" data-id="${m.id}">${mine && !ai ? "" : `<div class="nm">${esc(m.name || m.by)}</div>`}${m.img ? `<img src="${m.img}" alt="">` : ""}${esc(m.text || "")}${m.advice ? `<br><button class="tc-cp" data-cp="${m.id}">📋 نسخ</button>` : ""}<div class="tm">${tm(m.at)}${wait ? " · 🤖 بيقرا…" : m.ai === "err" ? ` · <a href="#" data-re="${m.id}">🤖 ماقدرش يقرا — حاول تاني</a>` : ""}</div></div>`;
+    return `<div class="tc-m ${mine ? "me" : ""} ${ai ? "ai" : ""}" data-id="${m.id}">${mine && !ai ? "" : `<div class="nm">${esc(m.name || m.by)}</div>`}${m.img ? `<img src="${m.img}" alt="">` : ""}${esc(m.text || "")}${m.advice ? `<br><button class="tc-cp" data-cp="${m.id}">📋 نسخ</button>` : ""}<div class="tm">${tm(m.at)}${m._pending ? " · 🕓 لسه بتتبعت (النت ضعيف)" : ""}${wait ? " · 🤖 بيقرا…" : m.ai === "err" ? ` · <a href="#" data-re="${m.id}">🤖 ماقدرش يقرا — حاول تاني</a>` : !ai && (m.ai === "wait" || m.ai === "run") && !S.busy.has(m.id) && Date.now() - m.at > 120000 ? ` · <a href="#" data-re="${m.id}">🤖 ماردّش — دوس هنا يقرا تاني</a>` : ""}</div></div>`;
   }
   function draw() {
     const atBottom = L.scrollHeight - L.scrollTop - L.clientHeight < 80;
@@ -304,7 +305,8 @@ export function mountChat(root, o) {
     if (cp) { const m = S.msgs.find(x => x.id === cp.dataset.cp); try { await navigator.clipboard.writeText(m.text); toast("اتنسخ"); } catch (err) { } }
     if (re) { e.preventDefault(); const m = S.msgs.find(x => x.id === re.dataset.re); if (m) runAI(m); }
   });
-  const unsub = o.store.watch((msgs, err) => {
+  const unsub = o.store.watch((msgs, err, meta) => {
+    const hd = root.querySelector(".tc-hd small"); if (hd && meta) hd.textContent = meta.fromCache ? "— ⚠️ مش متصل بالسيرفر دلوقتي" : `— الكل + ${AI_NAME}`;
     if (!msgs) { L.innerHTML = `<div class="tc-empty">⚠️ مش قادر يفتح الجروب${err ? ` (${esc(err.code || err.message)})` : ""}.<br>لو أول مرة: لازم قواعد Firestore تسمح بمجموعة teamChat.</div>`; return; }
     S.msgs = msgs; draw(); sweep();
   });
