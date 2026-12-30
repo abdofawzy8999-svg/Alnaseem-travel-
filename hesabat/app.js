@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=9";
+import * as CH from "./chat.js?v=10";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -2196,7 +2196,7 @@ function meOp(o, me) {
 
 /* ---------- clear-selected-files button for every multi-file input ---------- */
 document.addEventListener("change", e => {
-  const i = e.target; if (!(i instanceof HTMLInputElement) || i.type !== "file" || i.id === "fl") return;
+  const i = e.target; if (!(i instanceof HTMLInputElement) || i.type !== "file" || i.id === "fl" || i.id === "tcF") return;
   let b = i.nextElementSibling;
   if (!b || !b.classList?.contains("fclr")) { b = document.createElement("button"); b.type = "button"; b.className = "btn red sm fclr"; b.style.marginTop = "6px"; i.after(b); b.onclick = () => { i.value = ""; i.dispatchEvent(new Event("change", { bubbles: true })); }; }
   b.style.display = i.files.length ? "" : "none"; b.textContent = `✕ شيل ${i.files.length > 1 ? "الـ " + i.files.length + " ملفات" : "الملف"}`;
@@ -3460,7 +3460,9 @@ function viewChat() {
   const v = $("#view");
   if (S.chatUI && v.querySelector(".tc")) return;
   const top = ($("#hdr")?.offsetHeight || 70) + 40;
-  v.innerHTML = `<div id="chatRoot" style="--tc-top:${top}px"></div>`;
+  const mob = innerWidth < 760, hb = $("#hdr")?.getBoundingClientRect().bottom || 70;
+  v.innerHTML = mob ? `<div id="chatRoot" style="position:fixed;left:0;right:0;bottom:0;top:${hb}px;z-index:15"></div>` : `<div id="chatRoot" style="--tc-top:${top}px"></div>`;
+  if (mob) setTimeout(() => { const t = $("#chatRoot .tc"); if (t) { t.style.height = "100%"; t.style.minHeight = "0"; t.style.borderRadius = "0"; t.style.border = "0"; } }, 0);
   CH.markSeen(S.email); chatBadge(0);
   S.chatUI = CH.mountChat($("#chatRoot"), {
     store: api.chatStore, ai: CH.withClaude(!DEMO && CFG.claudeUrl, () => api.tokens(), (parts, opt) => api.ai(parts, opt), CFG.claudeModel || "haiku"), me: chatMe(), toast,

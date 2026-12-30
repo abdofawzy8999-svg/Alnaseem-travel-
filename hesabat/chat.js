@@ -162,18 +162,18 @@ export function withClaude(url, getTokens, fallback, model = "haiku") {
 
 /* ---------- styles ---------- */
 const CSS = `
-.tc{display:flex;flex-direction:column;height:calc(100dvh - var(--tc-top,140px));min-height:420px;background:#efeae2;border-radius:12px;overflow:hidden;border:1px solid #ddd}
+.tc{display:flex;flex-direction:column;height:calc(100dvh - var(--tc-top,140px));min-height:420px;max-width:100%;min-width:0;background:#efeae2;border-radius:12px;overflow:hidden;border:1px solid #ddd}
 .tc-hd{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#075e54;color:#fff;font-weight:700}
 .tc-hd small{font-weight:400;opacity:.85}.tc-hd .sp{flex:1}
 .tc-hd button{background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:8px;padding:4px 10px;cursor:pointer;font:inherit;font-size:13px}
-.tc-list{flex:1;overflow-y:auto;padding:10px 10px 4px;display:flex;flex-direction:column;gap:6px}
-.tc-m{max-width:min(82%,560px);padding:6px 9px 4px;border-radius:9px;background:#fff;box-shadow:0 1px .5px rgba(0,0,0,.13);align-self:flex-end;white-space:pre-wrap;word-break:break-word;font-size:14.5px;line-height:1.55}
+.tc-list{flex:1;min-height:0;min-width:0;overflow-x:hidden;overflow-y:auto;padding:10px 10px 4px;display:flex;flex-direction:column;gap:6px}
+.tc-m{max-width:min(82%,560px);padding:6px 9px 4px;border-radius:9px;background:#fff;box-shadow:0 1px .5px rgba(0,0,0,.13);align-self:flex-end;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;min-width:0;font-size:14.5px;line-height:1.55}
 .tc-m.me{background:#d9fdd3;align-self:flex-start}
 .tc-m.ai{background:#eef4ff;border:1px solid #c9d8fb}
 .tc-m .nm{font-size:12.5px;font-weight:700;color:#1f7a5a;margin-bottom:1px}
 .tc-m.ai .nm{color:#2453c7}
 .tc-m .tm{font-size:11px;color:#667;text-align:left;margin-top:2px}
-.tc-m img{max-width:100%;max-height:300px;border-radius:7px;display:block;margin:3px 0;cursor:zoom-in}
+.tc-m img{width:auto;height:auto;max-width:100%;max-height:300px;border-radius:7px;display:block;margin:3px 0;cursor:zoom-in}
 .tc-card{white-space:normal;border-right:4px solid #f39200;background:#fffaf2}
 .tc-card.approved{border-color:#0f8a4b;background:#f0fbf4}.tc-card.rejected,.tc-card.replaced{border-color:#aaa;background:#f6f6f6;opacity:.75}
 .tc-card .st{font-size:12px;font-weight:700;margin-top:4px}
@@ -184,8 +184,8 @@ const CSS = `
 .tc-cp{background:#e8eefc;color:#17398f;padding:2px 8px;font-size:12px;margin-top:4px}
 .tc-day{align-self:center;background:#e1f2fb;color:#445;font-size:12px;padding:2px 10px;border-radius:8px;margin:4px 0}
 .tc-wait{align-self:flex-end;font-size:12.5px;color:#556;background:#fff8;padding:3px 9px;border-radius:8px}
-.tc-in{display:flex;gap:6px;align-items:flex-end;padding:8px;background:#f0f2f5}
-.tc-in textarea{flex:1;resize:none;border:0;border-radius:20px;padding:9px 14px;font:inherit;font-size:15px;max-height:140px;min-height:42px;outline:none;background:#fff;width:auto}
+.tc-in{display:flex;gap:6px;align-items:flex-end;padding:8px;background:#f0f2f5;min-width:0}
+.tc-in textarea{flex:1;min-width:0;resize:none;border:0;border-radius:20px;padding:9px 14px;font:inherit;font-size:15px;max-height:140px;min-height:42px;outline:none;background:#fff;width:auto}
 .tc-in button{border:0;border-radius:50%;width:42px;height:42px;flex:none;cursor:pointer;font-size:19px;background:#00a884;color:#fff;padding:0}
 .tc-in .at{background:#fff;color:#556}
 .tc-prev[hidden],.tc [hidden]{display:none!important}
