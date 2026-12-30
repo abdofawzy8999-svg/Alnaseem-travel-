@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=1";
+import * as CH from "./chat.js?v=2";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -118,14 +118,14 @@ async function firebaseApi() {
       tx.set(r, { [key]: n, [key + "Y"]: y }, { merge: true });
       return `${key === "tr" ? "T-" : ""}${y}-${String(n).padStart(4, "0")}`;
     }),
-    ai: async parts => {
+    ai: async (parts, opt = {}) => {
       AIM = AIM || await SDK("ai");
       const names = CFG.aiModels || ["gemini-flash-lite-latest", "gemini-flash-latest"];
       let last;
       // measured on this project: Flash-Lite answers in ~1s, while gemini-flash-latest often hangs > 40s.
       // so Flash-Lite goes first, the bigger model is only a short-timeout fallback
       const lite = names.find(n => /lite/.test(n)) || "gemini-flash-lite-latest", big = names.find(n => !/lite/.test(n)) || "gemini-flash-latest";
-      const tries = [[lite, 25000], [big, 30000]];
+      const tries = opt.smart ? [[big, 45000], [lite, 25000]] : [[lite, 25000], [big, 30000]];
       for (const [name, ms] of tries) {
         for (let k = 0; k < 2; k++) {
           try {
@@ -3449,7 +3449,7 @@ function viewChat() {
   v.innerHTML = `<div id="chatRoot" style="--tc-top:${top}px"></div>`;
   CH.markSeen(S.email); chatBadge(0);
   S.chatUI = CH.mountChat($("#chatRoot"), {
-    store: api.chatStore, ai: parts => api.ai(parts), me: chatMe(), toast,
+    store: api.chatStore, ai: (parts, opt) => api.ai(parts, opt), me: chatMe(), toast,
     canApprove: S.role === "full",
     headerBtn: S.role === "full" ? `<button data-tc-head>⚙️ إعدادات الحسابات</button>` : "",
     onHeader: chatSettings,
@@ -3480,7 +3480,12 @@ function chatCtxData() {
   const recv = S.accounts.filter(a => isMoney(a.kind) && a.cfg?.recv && num(a.cfg.limit) > 0).map(a => ({ name: a.name, pr: num(a.cfg.pr) || 5, lim: num(a.cfg.limit), fill: r2(Math.max(0, eg(a.id)) / num(a.cfg.limit)), ...det(a.cfg) }));
   const cred = S.accounts.filter(a => a.cfg?.need && eg(a.id) < 0).map(a => ({ name: a.name, owed: r2(-eg(a.id)), ...det(a.cfg) }));
   const staffEmails = {}; (S.staff || []).filter(x => x.email && !x.off).forEach(x => staffEmails[x.email.toLowerCase()] = x.name);
-  return { accList, recv, cred, staff: (S.staff || []).filter(x => !x.off).map(x => x.name), staffEmails, rules: (S.meta?.aiRules?.text || "").trim() };
+  const openOps = S.ops.filter(o => o.status !== "closed").sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 80).map(o => {
+    const c = o.calc || calcOp(o), paid = (o.pays || []).filter(p => p.from === o.customer && (p.cur || "EGP") === "EGP").reduce((s, p) => s + num(p.amount), 0);
+    return [o.no, TYPES[o.type] || "", o.details?.pax || "", accName(o.customer), r2(c.saleE || 0), r2(paid), r2((c.saleE || 0) - paid)].join("|");
+  });
+  const approvers = ["عبدالرحمن"].concat((S.users || []).filter(u => u.role === "full").map(u => staffBy(u.staffId)?.name || u.name || u.id.split("@")[0]));
+  return { accList, recv, cred, openOps, approvers, staff: (S.staff || []).filter(x => !x.off).map(x => x.name), staffEmails, rules: (S.meta?.aiRules?.text || "").trim() };
 }
 function chatCtxSoon() {
   if (S.role !== "full" || DEMO && !window.__ctxOn) return;

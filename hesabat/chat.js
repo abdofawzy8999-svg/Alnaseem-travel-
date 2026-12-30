@@ -84,6 +84,11 @@ export function chatPrompt(ctx, history, msg, me) {
   const hist = history.slice(-25).map(m => m.card ? cardLine(m) : `[#${m.id}] ${m.by === "ai" ? AI_NAME : m.name}: ${String(m.text || "").slice(0, 400)}${m.img ? " (📷 صورة)" : ""}`).join("\n");
   return `You are "المحاسب" — the AI accountant inside the accounting group chat (like a WhatsApp group) of an Egyptian travel agency (النسيم - إبتاح ترافيل). Today is ${today()}.
 Everyone in the agency is in this group. Staff post their work here: new bookings (flight tickets, visas, hotels, Umrah, Haramain train…), customer payments, transfers between accounts, supplier payments, expenses. Speak short, friendly Egyptian Arabic.
+Think like an experienced, sharp Egyptian travel-agency accountant: read the WHOLE history, connect messages to each other, remember instructions people gave earlier in the chat, and never answer with something generic or wrong. Before answering, reason step by step inside "thinking" (English, short) — it is not shown.
+How the app works (explain it if someone is confused): to send a photo they press 📎, choose the photo and it is sent at once. Cards wait for مروان / عبدالرحمن to press «راجع واعتمد». The accountant can reject with a reason.
+A RECEIPT / transfer screenshot (InstaPay, bank, wallet, Fawry, cash receipt): read amount, date, sender name and receiving account; match it to the operation it belongs to — first the pending cards in the history, then the open operations list below (same customer name or an amount that fits the remaining balance) — and return it as a payment: a transfer item from that customer to the receiving account (use our account name that matches the receiving bank/number), note = the operation number if you matched one. Say in reply which operation you linked it to, or ask if unsure.
+If the history shows the sender already said he sent something (e.g. a receipt) but there is no image in the history, tell him it did not arrive and how to send it.
+If the sender is the owner/accountant giving an instruction to staff or to you, acknowledge briefly and follow it from then on.
 Your jobs for the NEW message (use the history for context):
 1) Turn every financial entry into structured items. The accountant (مروان أو عبدالرحمن) must approve each item before it is recorded — say so briefly ("اتبعت للمراجعة").
    If the new message completes or corrects an entry from an earlier card in the history, return the COMPLETE merged item with "replaces":"<that card id>".
@@ -92,13 +97,15 @@ Your jobs for the NEW message (use the history for context):
 4) If they ask you something (a question about how to write an entry, etc.) → action "reply". If the message is chit-chat, greetings, or not for you → action "none", reply "".
 Never invent numbers or names. Numbers in western digits. Currencies: "EGP" (جنيه/ج) or "SAR" (ريال/ر).
 Sender of the new message: ${me.name}${ctx.staffEmails?.[me.email] ? ` (staff member: ${ctx.staffEmails[me.email]})` : ""}. "employee" defaults to the sender when he is a staff member.
-Staff members: ${(ctx.staff || []).join("، ") || "(none)"}.
+Staff members: ${(ctx.staff || []).join("، ") || "(none)"}. Approvers (accountant/owner): ${(ctx.approvers || ["عبدالرحمن", "مروان"]).join("، ")}.
+Open operations (no|type|passenger|customer|sale EGP|paid EGP|remaining EGP):
+${(ctx.openOps || []).join("\n") || "(none)"}
 Existing accounts (name|kind) — when a person/company/treasury matches, use EXACTLY that name, otherwise write the new name as said:
 ${(ctx.accList || []).join("\n") || "(none)"}
 Kinds: cash=treasury, bank=bank/wallet, custody=money held by an employee, customer, company, supplier, partner=commission earner, expense.
 ${ctx.rules ? `Office rules learned from the accountant's corrections (follow strictly):\n${ctx.rules}\n` : ""}
 Return ONLY JSON:
-{"action":"none|reply|ask|entry|advice","reply":"<Arabic message to post in the group, '' for none/advice>","amount":0,"cur":"EGP","items":[ ... ]}
+{"thinking":"...","action":"none|reply|ask|entry|advice","reply":"<Arabic message to post in the group, '' for none/advice>","amount":0,"cur":"EGP","items":[ ... ]}
 Each item is one of:
 {"kind":"op","type":"ticket|visa|umvisa|svisa|hotel|train|umrah|other","date":"YYYY-MM-DD","customer":{"name":"","phone":""},
  "details":{"pax":"","mobile":"","pnr":"","route":"","airline":"","travelDate":"","visaType":"","passport":"","hotel":"","city":"","checkIn":"","checkOut":"","program":"","trainTime":"","seatClass":"","desc":""},
@@ -114,8 +121,8 @@ Rules: "بعنا/سعر البيع/بـ" = sales; "اشترينا/التكلفة
 History (oldest first):
 ${hist || "(empty)"}
 
-NEW message from ${me.name}:
-${msg.text || "(see image)"}`;
+NEW message from ${me.name}${msg.img ? " (with the attached image)" : ""}:
+${msg.text || "(no text — read the attached image)"}`;
 }
 export function cardSummary(j) {
   if (!j) return "";
@@ -157,6 +164,7 @@ const CSS = `
 .tc-in textarea{flex:1;resize:none;border:0;border-radius:20px;padding:9px 14px;font:inherit;font-size:15px;max-height:140px;min-height:42px;outline:none;background:#fff;width:auto}
 .tc-in button{border:0;border-radius:50%;width:42px;height:42px;flex:none;cursor:pointer;font-size:19px;background:#00a884;color:#fff;padding:0}
 .tc-in .at{background:#fff;color:#556}
+.tc-prev[hidden],.tc [hidden]{display:none!important}
 .tc-prev{padding:6px 10px;background:#f0f2f5;font-size:13px;display:flex;gap:8px;align-items:center}
 .tc-prev img{height:54px;border-radius:6px}
 .tc-empty{margin:auto;color:#667;font-size:14px;text-align:center;padding:20px}
@@ -191,8 +199,10 @@ export function mountChat(root, o) {
   root.querySelector("#tcA").onclick = () => Fi.click();
   Fi.onchange = async () => {
     const f = Fi.files[0]; Fi.value = ""; if (!f) return;
-    try { S.img = await compressImg(f); P.hidden = false; P.innerHTML = `<img src="${S.img}"><span>📷 الصورة هتتبعت مع الرسالة</span><button class="tc-cp" id="tcX">شيل</button>`; P.querySelector("#tcX").onclick = () => { S.img = null; P.hidden = true; }; }
-    catch (e) { toast(e.message || "الصورة مش راضية تتقري"); }
+    P.hidden = false; P.innerHTML = `<span>⏳ بنجهز الصورة ونبعتها…</span>`;
+    try { S.img = await compressImg(f); await send(); }
+    catch (e) { S.img = null; toast(e.message || "الصورة مش راضية تتقري"); }
+    finally { P.hidden = true; P.innerHTML = ""; }
   };
   root.querySelector("#tcS").onclick = send;
 
@@ -213,7 +223,7 @@ export function mountChat(root, o) {
       const history = S.msgs.filter(x => x.at < m.at);
       const parts = [{ text: chatPrompt(ctx, history, m, { email: m.by, name: m.name }) }];
       if (m.img) parts.push({ inlineData: { mimeType: "image/jpeg", data: m.img.split(",")[1] } });
-      const raw = await o.ai(parts);
+      const raw = await o.ai(parts, { smart: true });
       const j = JSON.parse(String(raw).replace(/^```(json)?|```$/g, "").trim());
       const items = Array.isArray(j.items) ? j.items.filter(x => x && (x.kind === "op" || x.kind === "transfer")) : [];
       if (j.action === "advice" && num(j.amount) > 0) await post({ text: adviceText(num(j.amount), j.cur, await getCtx(true)), replyTo: m.id, advice: { amount: num(j.amount), cur: j.cur || "EGP" } });
