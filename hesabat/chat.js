@@ -78,7 +78,7 @@ export function adviceText(amount, cur, ctx, purpose) {
 function cardLine(m) {
   const c = m.card; if (!c) return "";
   const j = c.j || {};
-  return `[card #${m.id} status=${c.status}] ${JSON.stringify(j).slice(0, 600)}`;
+  return `[card #${m.id} status=${c.status}${c.ref ? ` recorded_as=${c.ref}` : ""}] ${JSON.stringify(j).slice(0, 600)}`;
 }
 export function chatPrompt(ctx, history, batch, me, prevImg) {
   if (!Array.isArray(batch)) batch = [batch];
@@ -88,7 +88,7 @@ Everyone in the agency is in this group. Staff post their work here: new booking
 Think like an experienced, sharp Egyptian travel-agency accountant: read the WHOLE history, connect messages to each other, remember instructions people gave earlier in the chat, and never answer with something generic or wrong. Before answering, reason step by step inside "thinking" (English, short) — it is not shown.
 HARD RULE — you have NO hands except "items": the ONLY way to create or fix anything is to return the item in THIS response (a fix = the complete corrected item + "replaces":"<old card id>"). The system then shows it as a new card. So:
 - NEVER write "هظبطها / هعدلها / حالا / فوراً / عدلتها / سجلتها / اتبعتت" unless the matching item is in "items" of this same response. Never promise anything for later — do it now or ask exactly what you need.
-- You cannot change an operation that is already recorded (a card with status=approved). Say so and tell them the accountant edits it from the operation page, then return a corrective item only if they ask for one.
+- EDITING something already recorded (a card with status=approved and recorded_as=<number>, or an operation number from the open operations list): return the COMPLETE corrected item with "editOf":"<that number>" (e.g. "2026-0015" or "T-2026-0007"). The accountant approves it and the recorded entry is updated (not duplicated). Never create a new duplicate entry for a correction.
 - When asked "فين؟" about something, point to the exact card (by its summary), or admit it was not created and create it now.
 How the app works (explain it if someone is confused): to send a photo they press 📎, choose the photo and it is sent at once. Cards wait for مروان / عبدالرحمن to press «راجع واعتمد». The accountant can reject with a reason.
 A RECEIPT / transfer screenshot (InstaPay, bank, wallet, Fawry, cash receipt): read amount, date, sender name and receiving account; match it to the operation it belongs to — first the pending cards in the history, then the open operations list below (same customer name or an amount that fits the remaining balance) — and return it as a payment: a transfer item from that customer to the receiving account (use our account name that matches the receiving bank/number), note = the operation number if you matched one. Say in reply which operation you linked it to, or ask if unsure.
@@ -119,8 +119,8 @@ Each item is one of:
  "costs":[{"account":"<supplier>","cur":"EGP|SAR","amount":0,"note":""}],
  "comms":[{"account":"","mode":"profit|sale|fixed","value":0,"cur":"EGP"}],
  "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0}],
- "closed":false,"employee":"","splits":[],"note":"","unclear":"<Arabic: what is missing or guessed, '' if none>","replaces":""}
-or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"xRate":0,"note":"","unclear":"","replaces":""}
+ "closed":false,"employee":"","splits":[],"note":"","unclear":"<Arabic: what is missing or guessed, '' if none>","replaces":"","editOf":""}
+or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"xRate":0,"note":"","unclear":"","replaces":"","editOf":""}
 Currency conversion: "3000 من صلاح لحازم ب14.40" = 3000 leaves صلاح in the currency of his money (SAR when it is riyals — a Saudi bank receipt like الراجحي/مدى/الأهلي = SAR) and reaches حازم converted at 14.40 → toCur "EGP", toAmount 43200, xRate 14.4. Unless they say otherwise, a rate like 13–16 means SAR→EGP and the receiver is credited in EGP. Never put the same account in from and to.
 "rule": when the owner/accountant CORRECTS your understanding, also return "rule":"<one short Arabic standing rule to remember, e.g. «حازم = حازم بتاع لتس جو، الحساب بالجنيه المصري»>" plus the corrected item with "replaces".
 Rules: "بعنا/سعر البيع/بـ" = sales; "اشترينا/التكلفة/من المورد" = costs; a customer paying = pays from the customer to the named treasury/account; a staff member who says "معايا/استلمت كاش" received it into his custody account if one exists. A receipt image = a payment/transfer: read the amount, sender and receiver.
@@ -133,6 +133,7 @@ ${batch.map(m => `[#${m.id}]${m.img ? " (📷 attached image)" : ""} ${m.text ||
 }
 export function cardSummary(j) {
   if (!j) return "";
+  if (j.editOf) return `✏️ <b>تعديل على ${esc(j.editOf)}</b><br>` + cardSummary({ ...j, editOf: "" });
   if (j.kind === "transfer") return `💸 تحويل ${fmt(num(j.amount))} ${j.cur === "SAR" ? "ريال" : "ج"}${j.toCur && j.toCur !== j.cur && num(j.toAmount) ? ` ← ${fmt(num(j.toAmount))} ${j.toCur === "SAR" ? "ريال" : "ج"} (بسعر ${num(j.xRate)})` : ""}: من <b>${esc(j.from || "؟")}</b> إلى <b>${esc(j.to || "؟")}</b>${j.note ? ` — ${esc(j.note)}` : ""}`;
   const sum = (L, c) => (L || []).filter(l => (l.cur || "EGP") === c).reduce((a, l) => a + num(l.amount), 0);
   const money = L => ["EGP", "SAR"].map(c => sum(L, c) ? `${fmt(sum(L, c))} ${c === "SAR" ? "ر" : "ج"}` : "").filter(Boolean).join(" + ") || "—";
@@ -276,7 +277,7 @@ export function mountChat(root, o) {
       return `<div class="tc-m ai tc-card ${c.status}" data-id="${m.id}"><div class="nm">${AI_NAME} · عملية من ${esc(c.fromName || "")}</div>
        <div>${cardSummary(c.j)}</div>${c.j?.unclear && c.status === "pending" ? `<div class="uc">⚠️ ${esc(c.j.unclear)}</div>` : ""}
        ${m.img ? `<img src="${m.img}" alt="">` : ""}<div class="st">${st}</div>
-       ${c.status === "pending" && o.canApprove ? `<div class="bt"><button data-ok="${m.id}">✅ راجع واعتمد</button><button class="no" data-no="${m.id}">❌ رفض</button></div>` : ""}
+       ${c.status === "pending" && o.canApprove ? `<div class="bt"><button data-ok="${m.id}">${c.j?.editOf ? "✏️ راجع واعتمد التعديل" : "✅ راجع واعتمد"}</button><button class="no" data-no="${m.id}">❌ رفض</button></div>` : ""}
        ${c.status === "pending" && !o.canApprove && o.approveHint ? `<div class="uc">${o.approveHint}</div>` : ""}
        <div class="tm">${tm(m.at)}</div></div>`;
     }

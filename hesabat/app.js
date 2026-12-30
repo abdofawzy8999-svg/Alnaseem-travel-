@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=4";
+import * as CH from "./chat.js?v=5";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -630,6 +630,7 @@ function viewOpForm(op) {
   if (op?.type === "svisa") return viewVisaForm(op);
   const isNew = !op;
   if (!op && S.draft) { op = S.draft; S.draft = null; }
+  if (op && op.id && S.editDraft && S.editDraft.id === op.id) { op = S.editDraft; S.editDraft = null; }
   op = op ? structuredClone(op) : { type: "ticket", date: today(), status: "open", details: {}, sales: [{ cur: "EGP" }], costs: [{ cur: "EGP" }], comms: [], pays: [], files: [] };
   const newFiles = op.preFiles ? [...op.preFiles] : []; let removed = []; delete op.preFiles;
   const waId = op.waId; delete op.waId;
@@ -1356,7 +1357,10 @@ function applyAI(j, att = []) {
   const cur = c => c === "SAR" ? "SAR" : "EGP";
   if (j.kind === "transfer") {
     const t = { from: ref(j.from), to: ref(j.to), amount: num(j.amount), cur: cur(j.cur), toCur: j.toCur && j.toCur !== j.cur ? cur(j.toCur) : "", toAmount: num(j.toAmount), xRate: num(j.xRate), date: j.date || today(), note: j.note || "" };
-    t.preFiles = att; if (j.waId) t.waId = j.waId; transferModal(t); if (j.unclear) toast(j.unclear); return;
+    t.preFiles = att; if (j.waId) t.waId = j.waId;
+    const old = j.editOf && S.transfers.find(x => x.no === String(j.editOf).trim());
+    if (j.editOf && !old) toast("مش لاقي التحويل " + j.editOf + " — هيتفتح كتحويل جديد");
+    transferModal(old ? { ...old, ...t, id: old.id, no: old.no, files: old.files || [], settles: old.settles, createdAt: old.createdAt } : t); if (j.unclear) toast(j.unclear); return;
   }
   const custName = j.customer?.name || j.details?.pax || "", custId = ref(custName, j.customer?.phone || j.details?.mobile);
   const det = {}; Object.entries(j.details || {}).forEach(([k, v]) => { if (v) det[k] = String(v); });
@@ -1375,6 +1379,14 @@ function applyAI(j, att = []) {
   if (!S.draft.sales.length) S.draft.sales = [{ acc: custId, cur: "EGP" }];
   if (!S.draft.costs.length) S.draft.costs = [{ cur: "EGP" }];
   S.dirty = false;
+  const old = j.editOf && S.ops.find(x => x.no === String(j.editOf).trim());
+  if (j.editOf && !old) toast("مش لاقي العملية " + j.editOf + " — هتتفتح كعملية جديدة");
+  if (old && old.type !== "svisa") {
+    // ✏️ the AI's corrected version of an operation that is already recorded → open its edit form pre-filled
+    S.editDraft = { ...structuredClone(old), ...S.draft, type: old.type, id: old.id, no: old.no, files: old.files || [], status: old.status, createdAt: old.createdAt, aiClosed: old.status === "closed" };
+    S.draft = null; const h = `#/op/${old.id}/edit`;
+    if (location.hash === h) route(); else location.hash = h; return;
+  }
   if (location.hash === "#/op/new") route(); else location.hash = "#/op/new";
 }
 
