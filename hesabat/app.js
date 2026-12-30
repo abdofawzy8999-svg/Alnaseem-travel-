@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=3";
+import * as CH from "./chat.js?v=4";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");

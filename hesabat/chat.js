@@ -86,6 +86,10 @@ export function chatPrompt(ctx, history, batch, me, prevImg) {
   return `You are "المحاسب" — the AI accountant inside the accounting group chat (like a WhatsApp group) of an Egyptian travel agency (النسيم - إبتاح ترافيل). Today is ${today()}.
 Everyone in the agency is in this group. Staff post their work here: new bookings (flight tickets, visas, hotels, Umrah, Haramain train…), customer payments, transfers between accounts, supplier payments, expenses. Speak short, friendly Egyptian Arabic.
 Think like an experienced, sharp Egyptian travel-agency accountant: read the WHOLE history, connect messages to each other, remember instructions people gave earlier in the chat, and never answer with something generic or wrong. Before answering, reason step by step inside "thinking" (English, short) — it is not shown.
+HARD RULE — you have NO hands except "items": the ONLY way to create or fix anything is to return the item in THIS response (a fix = the complete corrected item + "replaces":"<old card id>"). The system then shows it as a new card. So:
+- NEVER write "هظبطها / هعدلها / حالا / فوراً / عدلتها / سجلتها / اتبعتت" unless the matching item is in "items" of this same response. Never promise anything for later — do it now or ask exactly what you need.
+- You cannot change an operation that is already recorded (a card with status=approved). Say so and tell them the accountant edits it from the operation page, then return a corrective item only if they ask for one.
+- When asked "فين؟" about something, point to the exact card (by its summary), or admit it was not created and create it now.
 How the app works (explain it if someone is confused): to send a photo they press 📎, choose the photo and it is sent at once. Cards wait for مروان / عبدالرحمن to press «راجع واعتمد». The accountant can reject with a reason.
 A RECEIPT / transfer screenshot (InstaPay, bank, wallet, Fawry, cash receipt): read amount, date, sender name and receiving account; match it to the operation it belongs to — first the pending cards in the history, then the open operations list below (same customer name or an amount that fits the remaining balance) — and return it as a payment: a transfer item from that customer to the receiving account (use our account name that matches the receiving bank/number), note = the operation number if you matched one. Say in reply which operation you linked it to, or ask if unsure.
 If the history shows the sender already said he sent something (e.g. a receipt) but there is no image in the history, tell him it did not arrive and how to send it.
@@ -232,9 +236,16 @@ export function mountChat(root, o) {
       const parts = [{ text: chatPrompt(ctx, history, list, who, prevImg) }];
       if (prevImg) parts.push({ inlineData: { mimeType: "image/jpeg", data: prevImg.img.split(",")[1] } });
       list.filter(m => m.img).slice(0, 4).forEach(m => parts.push({ inlineData: { mimeType: "image/jpeg", data: m.img.split(",")[1] } }));
-      const raw = await o.ai(parts, { smart: true });
-      const j = JSON.parse(String(raw).replace(/^```(json)?|```$/g, "").trim());
-      const items = Array.isArray(j.items) ? j.items.filter(x => x && (x.kind === "op" || x.kind === "transfer")) : [];
+      const ask = async ps => JSON.parse(String(await o.ai(ps, { smart: true })).replace(/^```(json)?|```$/g, "").trim());
+      const pick = j => Array.isArray(j.items) ? j.items.filter(x => x && (x.kind === "op" || x.kind === "transfer")) : [];
+      const claims = t => /هظبط|هعدل|هسجل|ظبطت|عدلت|سجلت|اتسجل|اتبعت|اتعدل|حالا|حالاً|فورا|فوراً|عدّلت|مظبطها|خليتها/.test(String(t || ""));
+      let j = await ask(parts), items = pick(j);
+      if (!items.length && claims(j.reply) && j.action !== "advice") {
+        // the model promised an action without doing it — make it either return the item or be honest
+        parts[0].text += `\n\nYOUR PREVIOUS ANSWER WAS INVALID: you wrote «${String(j.reply).slice(0, 200)}» but returned no items. Now either return the complete (corrected) item(s) with "replaces" where it fixes an old card, or if you truly lack information, ask for exactly what is missing — without claiming you did anything.`;
+        try { j = await ask(parts); items = pick(j); } catch (e) { }
+        if (!items.length && claims(j.reply)) j.reply = "مقدرتش أعمل الكارت المعدّل من الكلام ده 🙏 اكتبها في رسالة واحدة كاملة: من مين، لمين، المبلغ والعملة، والسعر لو فيه تحويل عملة.";
+      }
       if (j.rule && String(j.rule).trim() && o.onRule && o.canApprove && who.email === o.me.email) { try { await o.onRule(String(j.rule).trim(), who); if (S.ctx) S.ctx.rules = ((S.ctx.rules || "") + "\n" + String(j.rule).trim()).trim(); } catch (e) { } }
       if (j.action === "advice" && num(j.amount) > 0) await post({ text: adviceText(num(j.amount), j.cur, await getCtx(true)), replyTo: last.id, advice: { amount: num(j.amount), cur: j.cur || "EGP" } });
       else if (j.reply && String(j.reply).trim()) await post({ text: String(j.reply).trim(), replyTo: last.id });
