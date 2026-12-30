@@ -207,10 +207,13 @@ export function mountChat(root, o) {
   root.querySelector("#tcA").onclick = () => Fi.click();
   Fi.onchange = async () => {
     const f = Fi.files[0]; Fi.value = ""; if (!f) return;
-    P.hidden = false; P.innerHTML = `<span>⏳ بنجهز الصورة ونبعتها…</span>`;
-    try { S.img = await compressImg(f); await send(); }
-    catch (e) { S.img = null; toast(e.message || "الصورة مش راضية تتقري"); }
-    finally { P.hidden = true; P.innerHTML = ""; }
+    P.hidden = false; P.innerHTML = `<span>⏳ بنجهز الصورة…</span>`;
+    try {
+      S.img = await compressImg(f);
+      P.innerHTML = `<img src="${S.img}"><span style="flex:1">📷 اكتب تعليق لو حابب ودوس ➤ إرسال</span><button class="tc-cp" id="tcX">✕ إلغاء</button>`;
+      P.querySelector("#tcX").onclick = () => { S.img = null; P.hidden = true; P.innerHTML = ""; };
+      T.focus();
+    } catch (e) { S.img = null; P.hidden = true; P.innerHTML = ""; toast(e.message || "الصورة مش راضية تتقري"); }
   };
   root.querySelector("#tcS").onclick = send;
 
