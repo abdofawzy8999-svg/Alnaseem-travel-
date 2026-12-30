@@ -144,6 +144,21 @@ export function cardSummary(j) {
   return `🧾 ${TYPES[j.type] || "عملية"} — <b>${esc(j.customer?.name || d.pax || "؟")}</b>${extra ? `<br><small>${esc(extra)}</small>` : ""}<br>بيع ${money(j.sales)} · تكلفة ${money(j.costs)}${sup ? ` (${esc(sup)})` : ""}${pay ? ` · مدفوع ${fmt(pay)}` : ""}${j.employee ? ` · ${esc(j.employee)}` : ""}`;
 }
 
+/* ---------- Claude through our Cloudflare Worker (the API key never reaches the browser); Gemini is the fallback ---------- */
+export function withClaude(url, getTokens, fallback, model = "haiku") {
+  if (!url) return fallback;
+  return async (parts, opt) => {
+    try {
+      const tk = await getTokens(); const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 60000);
+      const r = await fetch(url, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", authorization: "Bearer " + tk.id, ...(tk.ac ? { "x-firebase-appcheck": tk.ac } : {}) }, body: JSON.stringify({ parts, model }) });
+      clearTimeout(tm); const j = await r.json().catch(() => ({}));
+      if (r.ok && j.text) return j.text;
+      console.warn("claude", r.status, j.error);
+    } catch (e) { console.warn("claude", e); }
+    return fallback(parts, opt);
+  };
+}
+
 /* ---------- styles ---------- */
 const CSS = `
 .tc{display:flex;flex-direction:column;height:calc(100dvh - var(--tc-top,140px));min-height:420px;background:#efeae2;border-radius:12px;overflow:hidden;border:1px solid #ddd}
@@ -241,7 +256,7 @@ export function mountChat(root, o) {
       const parts = [{ text: chatPrompt(ctx, history, list, who, prevImg) }];
       if (prevImg) parts.push({ inlineData: { mimeType: "image/jpeg", data: prevImg.img.split(",")[1] } });
       list.filter(m => m.img).slice(0, 4).forEach(m => parts.push({ inlineData: { mimeType: "image/jpeg", data: m.img.split(",")[1] } }));
-      const ask = async ps => JSON.parse(String(await o.ai(ps, { smart: true })).replace(/^```(json)?|```$/g, "").trim());
+      const ask = async ps => { const t = String(await o.ai(ps, { smart: true })); const a = t.indexOf("{"), b = t.lastIndexOf("}"); return JSON.parse(a >= 0 && b > a ? t.slice(a, b + 1) : t); };
       const pick = j => Array.isArray(j.items) ? j.items.filter(x => x && (x.kind === "op" || x.kind === "transfer")) : [];
       const claims = t => /هظبط|هعدل|هسجل|ظبطت|عدلت|سجلت|اتسجل|اتبعت|اتعدل|حالا|حالاً|فورا|فوراً|عدّلت|مظبطها|خليتها/.test(String(t || ""));
       let j = await ask(parts), items = pick(j);

@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=7";
+import * as CH from "./chat.js?v=8";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -54,7 +54,8 @@ async function firebaseApi() {
   const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
   const [{ initializeApp }, A, F, AC] = await Promise.all(["app", "auth", "firestore", "app-check"].map(SDK));
   const app = initializeApp(CFG.firebase);
-  if (CFG.recaptchaKey) try { AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { }
+  let appCheck = null;
+  if (CFG.recaptchaKey) try { appCheck = AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { }
   const auth = A.getAuth(app);
   let db;
   try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager(), cacheSizeBytes: F.CACHE_SIZE_UNLIMITED }) }); }
@@ -138,6 +139,7 @@ async function firebaseApi() {
       throw last;
     },
     chatStore: CH.fireStore(F, db),
+    tokens: async () => ({ id: await auth.currentUser.getIdToken(), ac: appCheck ? await AC.getToken(appCheck).then(t => t.token).catch(() => "") : "" }),
     myComms: async email => (await F.getDocs(F.query(F.collection(db, "comms"), F.where("email", "==", email)))).docs.map(d => d.data()),
     recent: async (col, field, n) => (await F.getDocs(F.query(F.collection(db, col), F.orderBy(field, "desc"), F.limit(n)))).docs.map(d => ({ id: d.id, ...d.data() }))
   };
@@ -3461,7 +3463,7 @@ function viewChat() {
   v.innerHTML = `<div id="chatRoot" style="--tc-top:${top}px"></div>`;
   CH.markSeen(S.email); chatBadge(0);
   S.chatUI = CH.mountChat($("#chatRoot"), {
-    store: api.chatStore, ai: (parts, opt) => api.ai(parts, opt), me: chatMe(), toast,
+    store: api.chatStore, ai: CH.withClaude(!DEMO && CFG.claudeUrl, () => api.tokens(), (parts, opt) => api.ai(parts, opt), CFG.claudeModel || "haiku"), me: chatMe(), toast,
     canApprove: S.role === "full",
     headerBtn: S.role === "full" ? `<button data-tc-head>⚙️ إعدادات الحسابات</button>` : "",
     onHeader: chatSettings,
