@@ -1,5 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
+import * as CH from "./chat.js?v=1";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -136,6 +137,7 @@ async function firebaseApi() {
       }
       throw last;
     },
+    chatStore: CH.fireStore(F, db),
     myComms: async email => (await F.getDocs(F.query(F.collection(db, "comms"), F.where("email", "==", email)))).docs.map(d => d.data()),
     recent: async (col, field, n) => (await F.getDocs(F.query(F.collection(db, col), F.orderBy(field, "desc"), F.limit(n)))).docs.map(d => ({ id: d.id, ...d.data() }))
   };
@@ -160,7 +162,8 @@ function demoApi() {
     nextNo: async key => `${key === "tr" ? "T-" : ""}${new Date().getFullYear()}-${String(++cnt[key]).padStart(4, "0")}`,
     myComms: async email => Object.values(mem.comms).filter(c => c.email === email),
     recent: async (col, field, n) => Object.entries(mem[col] || {}).map(([id, d]) => ({ id, ...d })).sort((a, b) => (b[field] || 0) - (a[field] || 0)).slice(0, n),
-    ai: async () => { throw new Error("الذكاء الاصطناعي مش شغال في نسخة التجربة"); }
+    chatStore: CH.memStore(),
+    ai: async parts => { if (window.__ai) return window.__ai(parts); throw new Error("الذكاء الاصطناعي مش شغال في نسخة التجربة"); }
   };
 }
 
@@ -264,9 +267,9 @@ function showLogin(msg) {
 }
 function buildNav() {
   const items = S.role === "full"
-    ? [["m", "📱 إدخال سريع"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["notes", "💬 المنشن"], ["wa", "📥 من الواتساب"], ["recon", "🔍 مطابقة كشف"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
-    : (S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]]).concat([["notes", "💬 المنشن"]]);
-  $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join(""); noteBadge();
+    ? [["m", "📱 إدخال سريع"], ["chat", "💬 جروب الحسابات"], ["home", "الرئيسية"], ["open", "📂 المفتوحة"], ["ops", "العمليات"], ["op/new", "+ عملية جديدة"], ["notes", "💬 المنشن"], ["wa", "📥 من الواتساب"], ["recon", "🔍 مطابقة كشف"], ["accounts", "الحسابات"], ["transfers", "التحويلات"], ["collect", "التحصيل"], ["close", "تقفيل الخزنة"], ["staff", "الموظفين"], ["investors", "المستثمرين"], ["expenses", "المصروفات"], ["closes", "تقفيل الشهور"], ["reports", "التقارير"], ["daily", "📊 ملخص اليوم"], ["log", "سجل التعديلات"], ["backup", "النسخ الاحتياطية"]].concat(S.email === OWNER ? [["users", "المستخدمين"]] : [])
+    : [["chat", "💬 جروب الحسابات"]].concat(S.staffId ? [["me", "حسابي وعملياتي"]] : [["mine", "عمولتي"]]).concat([["notes", "💬 المنشن"]]);
+  $("#nav").innerHTML = items.map(([h, t]) => `<a href="#/${h}" data-h="${h}">${t}</a>`).join(""); noteBadge(); chatBadgeStart();
   $("#mnu").onclick = e => { e.stopPropagation(); $("#hdr").classList.toggle("open"); };
   $("#nav").onclick = () => $("#hdr").classList.remove("open");
   document.addEventListener("click", e => { if (!e.target.closest("#hdr")) $("#hdr").classList.remove("open"); });
@@ -275,7 +278,9 @@ function refresh() {
   // re-render read-only pages when data changes; never wipe an open form
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) return;
   if (!S.loaded) { S.loaded = true; setTimeout(saveSnapshot, 4000); setTimeout(() => autoClose().catch(() => { }), 6000); setTimeout(() => autoBackup().catch(() => { }), 20000); return route(); }
+  chatCtxSoon();
   if (S.dirty || /\/(new|edit)$/.test(location.hash)) return refreshPickers();
+  if (location.hash.startsWith("#/chat")) return;
   route(true);
 }
 function route() {
@@ -284,6 +289,8 @@ function route() {
   $$("#nav a").forEach(a => a.classList.toggle("on", h === a.dataset.h || h.startsWith(a.dataset.h + "/") && a.dataset.h !== "op/new"));
   $("#hdr")?.classList.remove("open"); const cur = $("#nav a.on"); if ($("#ptitle")) $("#ptitle").textContent = cur ? cur.textContent : "";
   const [p, id, sub] = h.split("/");
+  if (S.chatUI && p !== "chat") { S.chatUI.destroy(); S.chatUI = null; }
+  if (p === "chat") return viewChat();
   if (S.role !== "full") return p === "notes" ? viewNotes(id) : S.staffId ? viewMe() : viewMine();
   if (!(S.ready.accounts && S.ready.ops && S.ready.transfers)) { $("#view").innerHTML = `<p class="mut">جاري تحميل البيانات…</p>`; return; }
   const y = scrollY;
@@ -762,7 +769,7 @@ function viewOpForm(op) {
       delete o.id;
       W.unshift({ col: "ops", id, data: o });
       await api.commit(W);
-      S.dirty = false; toast(`تم حفظ العملية ${o.no}`); if (waId) waDone(waId);
+      S.dirty = false; toast(`تم حفظ العملية ${o.no}`); if (waId) waDone(waId, o.no);
       const saved = { id, ...o }; S.ops = S.ops.filter(x => x.id !== id).concat([saved]);
       location.hash = "#/op/" + id;
       if (print) setTimeout(() => printOpReceipt(saved), 300);
@@ -1384,7 +1391,10 @@ async function waSave(items, seen) {
   await api.commit([{ col: "accMeta", id: "waQueue", data: d }]);
   S.meta = { ...S.meta, waQueue: { id: "waQueue", ...d } };
 }
-function waDone(id) { waSave(WAQ().filter(x => x.id !== id)).catch(() => { }); }
+function waDone(id, ref) {
+  if (String(id).startsWith("chat:")) return chatApproved(id.slice(5), ref);
+  waSave(WAQ().filter(x => x.id !== id)).catch(() => { });
+}
 // split a pasted WhatsApp chat into messages (supports "[6/12/26, 10:15:32 AM] Name: text" and "6/12/26, 10:15 - Name: text")
 function waSplit(txt) {
   const L = txt.replace(/\r/g, "").replace(/[\u200e\u200f\u202a-\u202e]/g, "").split("\n"), M = [];
@@ -1715,7 +1725,7 @@ function transferModal(t = {}) {
         const add = [...(t.preFiles || [])]; for (const fl of f.img.files) add.push({ name: fl.name, data: await compress(fl) });
         for (const x of add) { const fid = api.newId("accFiles"); W.push({ col: "accFiles", id: fid, data: { data: x.data, name: x.name, trId: id, ts: Date.now() } }); d.files.push({ id: fid, name: x.name }); }
         delete t.preFiles; d.createdAt = t.createdAt || Date.now(); d.by = S.email;
-        W.unshift({ col: "transfers", id, data: d }); await api.commit(W); if (t.waId) waDone(t.waId);
+        W.unshift({ col: "transfers", id, data: d }); await api.commit(W); if (t.waId) waDone(t.waId, d.no);
         toast("تم حفظ التحويل " + d.no); close(); if (print) printTransfer({ id, ...d });
       } catch (e) { toast("لم يتم الحفظ: " + e.message); }
     };
@@ -3422,6 +3432,90 @@ function closeDiffModal(dif) {
         if (W.length) await api.commit(W);
         toast(`✅ اتسجل ${W.length} فرق — الأرصدة اتظبطت`); close(); setTimeout(viewClose, 300);
       } catch (e) { toast(e.message); busy = false; $("#dok", m).textContent = "سجّل الفروق في الحسابات"; }
+    };
+  });
+}
+
+/* ====================================================================================
+   💬 جروب الحسابات + المحاسب الذكي (chat.js). Staff post work like the WhatsApp group; the AI turns it into cards;
+   full access (مروان / عبدالرحمن) opens a card → the normal form pre-filled → save = approved & recorded.
+   Account settings (limit / priority / receiving / bank details / "needs his money") live on each account as cfg.
+   ==================================================================================== */
+const chatMe = () => ({ email: S.email, name: (S.role === "full" && myStaff()?.name) || S.user?.displayName || S.email.split("@")[0] });
+function viewChat() {
+  const v = $("#view");
+  if (S.chatUI && v.querySelector(".tc")) return;
+  const top = ($("#hdr")?.offsetHeight || 70) + 40;
+  v.innerHTML = `<div id="chatRoot" style="--tc-top:${top}px"></div>`;
+  CH.markSeen(S.email); chatBadge(0);
+  S.chatUI = CH.mountChat($("#chatRoot"), {
+    store: api.chatStore, ai: parts => api.ai(parts), me: chatMe(), toast,
+    canApprove: S.role === "full",
+    headerBtn: S.role === "full" ? `<button data-tc-head>⚙️ إعدادات الحسابات</button>` : "",
+    onHeader: chatSettings,
+    approveHint: "",
+    onApprove: m => {
+      const att = m.img ? [{ name: "chat-" + m.id + ".jpg", data: m.img }] : [];
+      S.chatFrom = m.card?.fromName || "";
+      applyAI({ ...m.card.j, waId: "chat:" + m.id }, att);
+    }
+  });
+  const onMsg = () => { if (location.hash.startsWith("#/chat")) CH.markSeen(S.email); };
+  clearInterval(S.chatSeenT); S.chatSeenT = setInterval(onMsg, 5000);
+}
+async function chatApproved(msgId, ref) {
+  try { await CH.markApproved(api.chatStore, msgId, chatMe(), ref, S.chatFrom || ""); } catch (e) { toast("اتسجلت، بس الجروب ماتحدثش: " + e.message); }
+  S.chatFrom = "";
+}
+function chatBadge(n) { const a = $('#nav a[data-h="chat"]'); if (a) a.innerHTML = "💬 جروب الحسابات" + (n ? ` <span class="tag late">${n}</span>` : ""); }
+function chatBadgeStart() {
+  if (S.chatBadgeOn) return; S.chatBadgeOn = true;
+  try { CH.watchUnread(api.chatStore, S.email, n => chatBadge(location.hash.startsWith("#/chat") ? 0 : n)); } catch (e) { }
+}
+// what staff browsers need for the AI: names only, no phones; balances only as "how full" each receiving account is
+function chatCtxData() {
+  const B = balances(), eg = id => B[id]?.EGP || 0;
+  const accList = [...S.accounts].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)).slice(0, 350).map(a => `${a.name}|${a.kind}`);
+  const det = c => ({ bank: c.bank || "", accNo: c.accNo || "", iban: c.iban || "", insta: c.insta || "" });
+  const recv = S.accounts.filter(a => isMoney(a.kind) && a.cfg?.recv && num(a.cfg.limit) > 0).map(a => ({ name: a.name, pr: num(a.cfg.pr) || 5, lim: num(a.cfg.limit), fill: r2(Math.max(0, eg(a.id)) / num(a.cfg.limit)), ...det(a.cfg) }));
+  const cred = S.accounts.filter(a => a.cfg?.need && eg(a.id) < 0).map(a => ({ name: a.name, owed: r2(-eg(a.id)), ...det(a.cfg) }));
+  const staffEmails = {}; (S.staff || []).filter(x => x.email && !x.off).forEach(x => staffEmails[x.email.toLowerCase()] = x.name);
+  return { accList, recv, cred, staff: (S.staff || []).filter(x => !x.off).map(x => x.name), staffEmails, rules: (S.meta?.aiRules?.text || "").trim() };
+}
+function chatCtxSoon() {
+  if (S.role !== "full" || DEMO && !window.__ctxOn) return;
+  clearTimeout(S.ctxT); S.ctxT = setTimeout(async () => {
+    try { const d = chatCtxData(), sig = JSON.stringify(d); if (sig === S.ctxSig) return; await api.chatStore.saveCtx({ ...d, at: Date.now(), by: S.email }); S.ctxSig = sig; } catch (e) { console.warn("chat ctx", e); }
+  }, 8000);
+}
+function chatSettings() {
+  const B = balances(), money = S.accounts.filter(a => isMoney(a.kind)).sort((a, b) => (num(a.cfg?.pr) || 9) - (num(b.cfg?.pr) || 9) || a.name.localeCompare(b.name, "ar"));
+  const others = S.accounts.filter(a => !isMoney(a.kind) && (a.cfg?.need || ["supplier", "partner", "company"].includes(a.kind) && (B[a.id]?.EGP || 0) < -1000)).sort((a, b) => (B[a.id]?.EGP || 0) - (B[b.id]?.EGP || 0)).slice(0, 60);
+  const inp = (a, k, ph, w) => `<input data-a="${a.id}" data-k="${k}" value="${esc(a.cfg?.[k] ?? "")}" placeholder="${ph}" style="min-width:${w || 110}px">`;
+  const det = a => `${inp(a, "bank", "البنك / المحفظة")}${inp(a, "accNo", "رقم الحساب")}${inp(a, "iban", "IBAN", 200)}${inp(a, "insta", "إنستاباي (رقم أو @)")}`;
+  modal(`<h2>⚙️ إعدادات الحسابات والتحويلات</h2>
+  <p class="mut" style="font-size:13px;margin-top:0">المحاسب الذكي بيقسم التحويلات على الحسابات اللي عليها ✓ «بتستقبل»، الأولوية 1 الأول، ومن غير ما حساب يعدّي الليمت، وبيحاول الحسابات تفضل متقاربة. الموظفين بيشوفوا الاسم وبيانات التحويل بس، مش الرصيد.</p>
+  <div class="tw"><table><tr><th>الحساب</th><th>الرصيد</th><th>بتستقبل؟</th><th>الأولوية</th><th>الليمت (ج)</th><th>البنك</th><th>رقم الحساب</th><th>IBAN</th><th>إنستاباي</th></tr>
+  ${money.map(a => `<tr><td><b>${esc(a.name)}</b><br><small class="mut">${KINDS[a.kind]}</small></td><td>${N(B[a.id]?.EGP || 0)}</td>
+   <td><input type="checkbox" data-a="${a.id}" data-k="recv" ${a.cfg?.recv ? "checked" : ""} style="width:auto"></td>
+   <td><select data-a="${a.id}" data-k="pr" style="width:70px">${[1, 2, 3, 4, 5].map(n => `<option ${num(a.cfg?.pr || 3) === n ? "selected" : ""}>${n}</option>`).join("")}</select></td>
+   <td>${inp(a, "limit", "مثال 200000", 110)}</td><td>${inp(a, "bank", "البنك / المحفظة")}</td><td>${inp(a, "accNo", "رقم الحساب")}</td><td>${inp(a, "iban", "IBAN", 200)}</td><td>${inp(a, "insta", "إنستاباي")}</td></tr>`).join("")}
+  </table></div><br>
+  <h3 style="margin:6px 0">مين ليه فلوس ومحتاجها؟</h3>
+  <p class="mut" style="font-size:13px;margin-top:0">علّم ✓ على المورد / الشخص اللي محتاج فلوسه، والمحاسب هيقترح على الموظفين يحولوله مباشرة (بالمبلغ اللي ليه من الحسابات). ظاهر هنا اللي ليهم أكتر من 1000 ج.</p>
+  <div class="tw"><table><tr><th>الحساب</th><th>ليه عندنا</th><th>محتاج فلوسه؟</th><th>البنك</th><th>رقم الحساب</th><th>IBAN</th><th>إنستاباي</th></tr>
+  ${others.map(a => `<tr><td><b>${esc(a.name)}</b></td><td>${N(Math.max(0, -(B[a.id]?.EGP || 0)))}</td><td><input type="checkbox" data-a="${a.id}" data-k="need" ${a.cfg?.need ? "checked" : ""} style="width:auto"></td><td>${inp(a, "bank", "البنك")}</td><td>${inp(a, "accNo", "رقم الحساب")}</td><td>${inp(a, "iban", "IBAN", 200)}</td><td>${inp(a, "insta", "إنستاباي")}</td></tr>`).join("") || `<tr><td colspan="7" class="mut">مفيش حد ليه أكتر من 1000 ج دلوقتي</td></tr>`}
+  </table></div><br>
+  <div class="row"><button class="btn" id="csv">حفظ</button><button class="btn g" id="ccx">إلغاء</button></div>`, (m, close) => {
+    m.firstElementChild.style.width = "min(1250px,100%)";
+    $("#ccx", m).onclick = close;
+    $("#csv", m).onclick = async () => {
+      const C = {};
+      $$("[data-a]", m).forEach(el => { const c = C[el.dataset.a] = C[el.dataset.a] || {}; c[el.dataset.k] = el.type === "checkbox" ? el.checked : el.dataset.k === "limit" ? num(el.value) : el.dataset.k === "pr" ? num(el.value) : el.value.trim(); });
+      const W = [];
+      for (const [id, c] of Object.entries(C)) { const a = acc(id); if (!a) continue; const cfg = { ...(a.cfg || {}), ...c }; if (JSON.stringify(cfg) === JSON.stringify(a.cfg || {})) continue; W.push({ col: "accounts", id, data: { cfg, updatedAt: Date.now() }, merge: true }); }
+      if (!W.length) return close();
+      try { await api.commit(W); toast(`✅ اتحفظ (${W.length} حساب)`); close(); S.ctxSig = ""; chatCtxSoon(); } catch (e) { toast("لم يتم الحفظ: " + e.message); }
     };
   });
 }
