@@ -240,8 +240,17 @@ export function mountChat(root, o) {
     if (S.img) d.img = S.img;
     T.value = ""; T.style.height = "auto"; S.img = null; P.hidden = true;
     // don't wait for the server to confirm (on a weak connection that can take minutes) — the AI starts right away
-    o.store.set(id, d).catch(e => toast("الرسالة ما اتبعتتش: " + (e.message || e)));
+    trySend(id, d);
     runAI({ id, ...d });
+  }
+  // a message the server refused stays on screen in red with the reason and a resend button (instead of vanishing)
+  S.failed = new Map();
+  function trySend(id, d) {
+    S.failed.delete(id);
+    o.store.set(id, d).then(() => { if (S.failed.delete(id)) draw(); }).catch(e => {
+      S.failed.set(id, { d, err: (e && (e.code || e.message)) || String(e) }); draw();
+      toast("الرسالة ما اتبعتتش: " + ((e && (e.code || e.message)) || e));
+    });
   }
   async function post(d) { const id = o.store.newId(); await o.store.set(id, { at: Date.now(), by: "ai", via: o.me.email, name: AI_NAME, ...d }); return id; }
   // messages sent close together are read together, one request at a time, so the AI always sees its own previous answers
@@ -325,9 +334,10 @@ export function mountChat(root, o) {
   }
   function draw() {
     const atBottom = L.scrollHeight - L.scrollTop - L.clientHeight < 80;
-    if (!S.msgs.length) { L.innerHTML = `<div class="tc-empty">ابدأ الجروب 👋<br>اكتب أي عملية أو تحويل والمحاسب الذكي هيجهزها للاعتماد،<br>أو اسأله «عايز احول 20000 احولهم فين؟»</div>`; return; }
+    if (!S.msgs.length && !(S.failed && S.failed.size)) { L.innerHTML = `<div class="tc-empty">ابدأ الجروب 👋<br>اكتب أي عملية أو تحويل والمحاسب الذكي هيجهزها للاعتماد،<br>أو اسأله «عايز احول 20000 احولهم فين؟»</div>`; return; }
     let h = "", last = "";
     for (const m of S.msgs) { const d = new Date(m.at).toDateString(); if (d !== last) { h += `<div class="tc-day">${dy(m.at)}</div>`; last = d; } h += bubble(m); }
+    for (const [id, f] of S.failed || []) h += `<div class="tc-m me" style="background:#fde8e8;border:1px solid #f3a3a3">${f.d.img ? `<img src="${f.d.img}" alt="">` : ""}${esc(f.d.text || "")}<div class="tm">❌ ما اتبعتتش (${esc(f.err)}) · <a href="#" data-rs="${id}">ابعتها تاني</a></div></div>`;
     L.innerHTML = h;
     if (atBottom || !S.drawn) L.scrollTop = L.scrollHeight; S.drawn = true;
   }
@@ -341,6 +351,7 @@ export function mountChat(root, o) {
       try { await o.store.update(m.id, { card: { status: "rejected", reason, by: o.me.email, byName: o.me.name, at: Date.now() } }); if (reason) await post({ text: `❌ ${m.card.fromName || ""}: العملية دي اترفضت — ${reason}`, replyTo: m.id }); } catch (err) { toast(err.message); }
     }
     if (cp) { const m = S.msgs.find(x => x.id === cp.dataset.cp); try { await navigator.clipboard.writeText(m.text); toast("اتنسخ"); } catch (err) { } }
+    const rs = e.target.closest("[data-rs]"); if (rs) { e.preventDefault(); const f = S.failed.get(rs.dataset.rs); if (f) trySend(rs.dataset.rs, { ...f.d, at: Date.now() }); return; }
     if (re) { e.preventDefault(); const m = S.msgs.find(x => x.id === re.dataset.re); if (m) runAI(m); }
   });
   const unsub = o.store.watch((msgs, err, meta) => {
