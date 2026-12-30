@@ -1,6 +1,6 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
 // the team chat module loads only when needed, so the app opens faster
-let CH = null; const loadCH = () => CH ? Promise.resolve(CH) : import("../hesabat/chat.js?v=10").then(m => CH = m);
+let CH = null; const loadCH = () => CH ? Promise.resolve(CH) : import("../hesabat/chat.js?v=11").then(m => CH = m);
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
