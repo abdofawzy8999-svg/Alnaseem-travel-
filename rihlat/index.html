@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>رحلات النسيم</title>
 <meta name="theme-color" content="#0f3b7a">
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.3.0/firebase-app.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.3.0/firebase-auth.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.3.0/firebase-firestore.js" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -90,6 +94,11 @@ details summary{cursor:pointer;font-weight:600;font-size:.85rem}
 .ok-badge{font-size:.75rem;color:var(--ok)}
 .ticket-img{max-width:100%;border-radius:10px;border:1px solid var(--line)}
 .nav{position:fixed;bottom:0;inset-inline:0;z-index:6;background:var(--surface);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(6,1fr);padding-bottom:env(safe-area-inset-bottom,0px)}
+#t-chat{position:fixed;left:0;right:0;top:var(--chat-top,64px);bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px));z-index:5;background:#efeae2}
+#t-chat[hidden]{display:none}
+#t-chat #chat-box,#t-chat .tc{height:100%!important;min-height:0!important}
+#t-chat .tc{border-radius:0;border:0}
+body.chat-on{overflow:hidden}
 .nav button{font:inherit;background:none;border:0;color:var(--muted);height:var(--nav-h);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:.78rem;font-weight:600;cursor:pointer;position:relative}
 .nav button svg{width:24px;height:24px}
 .nav button[aria-current="page"]{color:var(--brand)}
@@ -261,6 +270,6 @@ details summary{cursor:pointer;font-weight:600;font-size:.85rem}
 })();
 </script>
 
-<script type="module" src="app.js?v=39"></script>
+<script type="module" src="app.js?v=40"></script>
 </body>
 </html>

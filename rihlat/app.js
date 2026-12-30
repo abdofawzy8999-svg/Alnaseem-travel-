@@ -1,5 +1,6 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
-import * as CH from "../hesabat/chat.js?v=9";
+// the team chat module loads only when needed, so the app opens faster
+let CH = null; const loadCH = () => CH ? Promise.resolve(CH) : import("../hesabat/chat.js?v=10").then(m => CH = m);
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
@@ -9,7 +10,8 @@ const app = initializeApp(CFG.firebase);
 let appCheck = null;
 if (CFG.recaptchaKey) try { appCheck = AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { console.warn("app check", e); }
 const auth = A.getAuth(app);
-const db = F.initializeFirestore(app, { localCache: F.memoryLocalCache() });
+// local cache on the device: the app opens from cache right away, then syncs only what changed
+let db; try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); } catch (e) { db = F.initializeFirestore(app, { localCache: F.memoryLocalCache() }); }
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -109,6 +111,7 @@ function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = fal
 function setTab(name) {
   ["queue", "chat", "add", "trips", "work", "settings"].forEach(n => { $("#t-" + n).hidden = n !== name; });
   if (name === "work") loadWork();
+  document.body.classList.toggle("chat-on", name === "chat");
   if (name === "chat") openChat();
   document.querySelectorAll(".nav button").forEach(b => { if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   $("#scope-box").hidden = !isAdmin || !(name === "queue" || name === "trips");
@@ -938,11 +941,11 @@ function printInvoice(o) {
 let chatUI = null, chatStore = null, chatBadgeOn = false;
 const getChatStore = () => chatStore = chatStore || CH.fireStore(F, db);
 function chatName() { return (team[myEmail] && team[myEmail].name) || (me && me.displayName) || myEmail.split("@")[0]; }
-function openChat() {
+async function openChat() {
+  const hb = document.querySelector("#v-app header"); if (hb) $("#t-chat").style.setProperty("--chat-top", hb.getBoundingClientRect().bottom + "px");
+  if (!CH) { $("#chat-box").innerHTML = `<div class="empty">بنفتح الجروب…</div>`; await loadCH(); }
   CH.markSeen(myEmail); const b = $("#chat-badge"); if (b) b.hidden = true;
   if (chatUI && $("#chat-box .tc")) return;
-  const top = (document.querySelector("header")?.offsetHeight || 60) + (document.querySelector(".nav")?.offsetHeight || 64) + 28;
-  $("#chat-box").style.setProperty("--tc-top", top + "px");
   chatUI = CH.mountChat($("#chat-box"), {
     store: getChatStore(), me: { email: myEmail, name: chatName() }, toast,
     ai: CH.withClaude(CFG.claudeUrl, async () => ({ id: await auth.currentUser.getIdToken(), ac: appCheck ? await AC.getToken(appCheck).then(t => t.token).catch(() => "") : "" }),
@@ -954,5 +957,5 @@ function openChat() {
 }
 function startChatBadge() {
   if (chatBadgeOn || !myEmail) return; chatBadgeOn = true;
-  try { CH.watchUnread(getChatStore(), myEmail, n => { const b = $("#chat-badge"); if (!b) return; const show = n && $("#t-chat").hidden; b.hidden = !show; b.textContent = n; }); } catch (e) { }
+  setTimeout(() => loadCH().then(() => { CH.watchUnread(getChatStore(), myEmail, n => { const b = $("#chat-badge"); if (!b) return; const show = n && $("#t-chat").hidden; b.hidden = !show; b.textContent = n; }); }).catch(() => { }), 4000);
 }
