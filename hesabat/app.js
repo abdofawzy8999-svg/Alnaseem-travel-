@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=2";
+import * as CH from "./chat.js?v=3";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -125,7 +125,7 @@ async function firebaseApi() {
       // measured on this project: Flash-Lite answers in ~1s, while gemini-flash-latest often hangs > 40s.
       // so Flash-Lite goes first, the bigger model is only a short-timeout fallback
       const lite = names.find(n => /lite/.test(n)) || "gemini-flash-lite-latest", big = names.find(n => !/lite/.test(n)) || "gemini-flash-latest";
-      const tries = opt.smart ? [[big, 45000], [lite, 25000]] : [[lite, 25000], [big, 30000]];
+      const tries = opt.smart ? [[big, 35000], [lite, 25000]] : [[lite, 25000], [big, 30000]];
       for (const [name, ms] of tries) {
         for (let k = 0; k < 2; k++) {
           try {
@@ -3453,6 +3453,12 @@ function viewChat() {
     canApprove: S.role === "full",
     headerBtn: S.role === "full" ? `<button data-tc-head>⚙️ إعدادات الحسابات</button>` : "",
     onHeader: chatSettings,
+    onRule: async rule => {
+      const cur = (S.meta?.aiRules?.text || "").trim(); if (cur.includes(rule)) return;
+      const text = (cur ? cur + "\n" : "") + rule;
+      await api.commit([{ col: "accMeta", id: "aiRules", data: { text, updatedAt: Date.now() }, merge: true }]);
+      S.meta = { ...S.meta, aiRules: { ...(S.meta?.aiRules || {}), id: "aiRules", text } }; S.ctxSig = ""; chatCtxSoon();
+    },
     approveHint: "",
     onApprove: m => {
       const att = m.img ? [{ name: "chat-" + m.id + ".jpg", data: m.img }] : [];

@@ -80,7 +80,8 @@ function cardLine(m) {
   const j = c.j || {};
   return `[card #${m.id} status=${c.status}] ${JSON.stringify(j).slice(0, 600)}`;
 }
-export function chatPrompt(ctx, history, msg, me) {
+export function chatPrompt(ctx, history, batch, me, prevImg) {
+  if (!Array.isArray(batch)) batch = [batch];
   const hist = history.slice(-25).map(m => m.card ? cardLine(m) : `[#${m.id}] ${m.by === "ai" ? AI_NAME : m.name}: ${String(m.text || "").slice(0, 400)}${m.img ? " (📷 صورة)" : ""}`).join("\n");
   return `You are "المحاسب" — the AI accountant inside the accounting group chat (like a WhatsApp group) of an Egyptian travel agency (النسيم - إبتاح ترافيل). Today is ${today()}.
 Everyone in the agency is in this group. Staff post their work here: new bookings (flight tickets, visas, hotels, Umrah, Haramain train…), customer payments, transfers between accounts, supplier payments, expenses. Speak short, friendly Egyptian Arabic.
@@ -105,7 +106,7 @@ ${(ctx.accList || []).join("\n") || "(none)"}
 Kinds: cash=treasury, bank=bank/wallet, custody=money held by an employee, customer, company, supplier, partner=commission earner, expense.
 ${ctx.rules ? `Office rules learned from the accountant's corrections (follow strictly):\n${ctx.rules}\n` : ""}
 Return ONLY JSON:
-{"thinking":"...","action":"none|reply|ask|entry|advice","reply":"<Arabic message to post in the group, '' for none/advice>","amount":0,"cur":"EGP","items":[ ... ]}
+{"thinking":"...","rule":"","action":"none|reply|ask|entry|advice","reply":"<Arabic message to post in the group, '' for none/advice>","amount":0,"cur":"EGP","items":[ ... ]}
 Each item is one of:
 {"kind":"op","type":"ticket|visa|umvisa|svisa|hotel|train|umrah|other","date":"YYYY-MM-DD","customer":{"name":"","phone":""},
  "details":{"pax":"","mobile":"","pnr":"","route":"","airline":"","travelDate":"","visaType":"","passport":"","hotel":"","city":"","checkIn":"","checkOut":"","program":"","trainTime":"","seatClass":"","desc":""},
@@ -115,18 +116,20 @@ Each item is one of:
  "comms":[{"account":"","mode":"profit|sale|fixed","value":0,"cur":"EGP"}],
  "pays":[{"from":"<account money leaves>","to":"<account money goes to>","cur":"EGP|SAR","amount":0}],
  "closed":false,"employee":"","splits":[],"note":"","unclear":"<Arabic: what is missing or guessed, '' if none>","replaces":""}
-or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","note":"","unclear":"","replaces":""}
+or {"kind":"transfer","date":"YYYY-MM-DD","from":"","to":"","amount":0,"cur":"EGP|SAR","toCur":"","toAmount":0,"xRate":0,"note":"","unclear":"","replaces":""}
+Currency conversion: "3000 من صلاح لحازم ب14.40" = 3000 leaves صلاح in the currency of his money (SAR when it is riyals — a Saudi bank receipt like الراجحي/مدى/الأهلي = SAR) and reaches حازم converted at 14.40 → toCur "EGP", toAmount 43200, xRate 14.4. Unless they say otherwise, a rate like 13–16 means SAR→EGP and the receiver is credited in EGP. Never put the same account in from and to.
+"rule": when the owner/accountant CORRECTS your understanding, also return "rule":"<one short Arabic standing rule to remember, e.g. «حازم = حازم بتاع لتس جو، الحساب بالجنيه المصري»>" plus the corrected item with "replaces".
 Rules: "بعنا/سعر البيع/بـ" = sales; "اشترينا/التكلفة/من المورد" = costs; a customer paying = pays from the customer to the named treasury/account; a staff member who says "معايا/استلمت كاش" received it into his custody account if one exists. A receipt image = a payment/transfer: read the amount, sender and receiver.
 
 History (oldest first):
 ${hist || "(empty)"}
 
-NEW message from ${me.name}${msg.img ? " (with the attached image)" : ""}:
-${msg.text || "(no text — read the attached image)"}`;
+${prevImg ? `(The FIRST attached image is an earlier photo from the history [#${prevImg.id}] — use it only for context/corrections; it was already handled if a card exists for it.)\n` : ""}NEW message(s) from ${me.name} — treat them together as ONE request (later lines complete or correct earlier ones):
+${batch.map(m => `[#${m.id}]${m.img ? " (📷 attached image)" : ""} ${m.text || "(no text — read the attached image)"}`).join("\n")}`;
 }
 export function cardSummary(j) {
   if (!j) return "";
-  if (j.kind === "transfer") return `💸 تحويل ${fmt(num(j.amount))} ${j.cur === "SAR" ? "ريال" : "ج"}: من <b>${esc(j.from || "؟")}</b> إلى <b>${esc(j.to || "؟")}</b>${j.note ? ` — ${esc(j.note)}` : ""}`;
+  if (j.kind === "transfer") return `💸 تحويل ${fmt(num(j.amount))} ${j.cur === "SAR" ? "ريال" : "ج"}${j.toCur && j.toCur !== j.cur && num(j.toAmount) ? ` ← ${fmt(num(j.toAmount))} ${j.toCur === "SAR" ? "ريال" : "ج"} (بسعر ${num(j.xRate)})` : ""}: من <b>${esc(j.from || "؟")}</b> إلى <b>${esc(j.to || "؟")}</b>${j.note ? ` — ${esc(j.note)}` : ""}`;
   const sum = (L, c) => (L || []).filter(l => (l.cur || "EGP") === c).reduce((a, l) => a + num(l.amount), 0);
   const money = L => ["EGP", "SAR"].map(c => sum(L, c) ? `${fmt(sum(L, c))} ${c === "SAR" ? "ر" : "ج"}` : "").filter(Boolean).join(" + ") || "—";
   const pay = (j.pays || []).reduce((a, p) => a + num(p.amount), 0);
@@ -216,28 +219,36 @@ export function mountChat(root, o) {
     runAI({ id, ...d });
   }
   async function post(d) { const id = o.store.newId(); await o.store.set(id, { at: Date.now(), by: "ai", via: o.me.email, name: AI_NAME, ...d }); return id; }
-  async function runAI(m) {
-    if (S.busy.has(m.id)) return; S.busy.add(m.id); draw();
+  // messages sent close together are read together, one request at a time, so the AI always sees its own previous answers
+  const Q = []; let qT = null, chain = Promise.resolve();
+  function runAI(m) { if (S.busy.has(m.id) || Q.some(x => x.id === m.id)) return; Q.push(m); S.busy.add(m.id); draw(); clearTimeout(qT); qT = setTimeout(flush, 2500); }
+  function flush() { const list = Q.splice(0); if (!list.length) return; chain = chain.then(() => runBatch(list)).catch(() => { }); }
+  async function runBatch(list) {
+    const last = list[list.length - 1], who = { email: last.by, name: last.name };
     try {
       const ctx = await getCtx();
-      const history = S.msgs.filter(x => x.at < m.at);
-      const parts = [{ text: chatPrompt(ctx, history, m, { email: m.by, name: m.name }) }];
-      if (m.img) parts.push({ inlineData: { mimeType: "image/jpeg", data: m.img.split(",")[1] } });
+      const history = S.msgs.filter(x => x.at < list[0].at);
+      const prevImg = [...history].reverse().slice(0, 12).find(x => x.img && x.by !== "ai" && Date.now() - x.at < 30 * 60000 && !list.some(l => l.img));
+      const parts = [{ text: chatPrompt(ctx, history, list, who, prevImg) }];
+      if (prevImg) parts.push({ inlineData: { mimeType: "image/jpeg", data: prevImg.img.split(",")[1] } });
+      list.filter(m => m.img).slice(0, 4).forEach(m => parts.push({ inlineData: { mimeType: "image/jpeg", data: m.img.split(",")[1] } }));
       const raw = await o.ai(parts, { smart: true });
       const j = JSON.parse(String(raw).replace(/^```(json)?|```$/g, "").trim());
       const items = Array.isArray(j.items) ? j.items.filter(x => x && (x.kind === "op" || x.kind === "transfer")) : [];
-      if (j.action === "advice" && num(j.amount) > 0) await post({ text: adviceText(num(j.amount), j.cur, await getCtx(true)), replyTo: m.id, advice: { amount: num(j.amount), cur: j.cur || "EGP" } });
-      else if (j.reply && String(j.reply).trim()) await post({ text: String(j.reply).trim(), replyTo: m.id });
+      if (j.rule && String(j.rule).trim() && o.onRule && o.canApprove && who.email === o.me.email) { try { await o.onRule(String(j.rule).trim(), who); if (S.ctx) S.ctx.rules = ((S.ctx.rules || "") + "\n" + String(j.rule).trim()).trim(); } catch (e) { } }
+      if (j.action === "advice" && num(j.amount) > 0) await post({ text: adviceText(num(j.amount), j.cur, await getCtx(true)), replyTo: last.id, advice: { amount: num(j.amount), cur: j.cur || "EGP" } });
+      else if (j.reply && String(j.reply).trim()) await post({ text: String(j.reply).trim(), replyTo: last.id });
+      const img = (list.find(m => m.img) || prevImg || {}).img || null;
       for (const it of items) {
         const rep = String(it.replaces || "").replace(/^#/, ""); delete it.replaces;
         if (rep && S.msgs.some(x => x.id === rep && x.card && x.card.status === "pending")) await o.store.update(rep, { card: { status: "replaced" } }).catch(() => { });
-        await post({ replyTo: m.id, card: { status: "pending", j: it, from: m.by, fromName: m.name }, img: m.img || null });
+        await post({ replyTo: last.id, card: { status: "pending", j: it, from: last.by, fromName: last.name }, img });
       }
-      await o.store.update(m.id, { ai: "done" });
+      for (const m of list) await o.store.update(m.id, { ai: "done" });
     } catch (e) {
-      await o.store.update(m.id, { ai: "err" }).catch(() => { });
+      for (const m of list) await o.store.update(m.id, { ai: "err" }).catch(() => { });
       console.warn("chat ai", e);
-    } finally { S.busy.delete(m.id); draw(); }
+    } finally { list.forEach(m => S.busy.delete(m.id)); draw(); }
   }
   // the accountant's browser picks up messages whose sender closed the app before the AI answered
   async function sweep() {
