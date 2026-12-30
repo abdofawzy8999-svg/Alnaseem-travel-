@@ -1,5 +1,5 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
-import * as CH from "../hesabat/chat.js?v=6";
+import * as CH from "../hesabat/chat.js?v=7";
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
