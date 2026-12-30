@@ -1,12 +1,13 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
-import * as CH from "../hesabat/chat.js?v=7";
+import * as CH from "../hesabat/chat.js?v=8";
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
 const [{ initializeApp }, A, F, M, AC] = await Promise.all(["app", "auth", "firestore", "messaging", "app-check"].map(SDK));
 
 const app = initializeApp(CFG.firebase);
-if (CFG.recaptchaKey) try { AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { console.warn("app check", e); }
+let appCheck = null;
+if (CFG.recaptchaKey) try { appCheck = AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { console.warn("app check", e); }
 const auth = A.getAuth(app);
 const db = F.initializeFirestore(app, { localCache: F.memoryLocalCache() });
 
@@ -944,7 +945,8 @@ function openChat() {
   $("#chat-box").style.setProperty("--tc-top", top + "px");
   chatUI = CH.mountChat($("#chat-box"), {
     store: getChatStore(), me: { email: myEmail, name: chatName() }, toast,
-    ai: async (parts, opt) => (await generateWithFallback(parts, 80000, !!(opt && opt.smart))).response.text(),
+    ai: CH.withClaude(CFG.claudeUrl, async () => ({ id: await auth.currentUser.getIdToken(), ac: appCheck ? await AC.getToken(appCheck).then(t => t.token).catch(() => "") : "" }),
+      async (parts, opt) => (await generateWithFallback(parts, 80000, !!(opt && opt.smart))).response.text(), CFG.claudeModel || "haiku"),
     canApprove: false,
     approveHint: isAdmin ? `<a href="../hesabat/#/chat" target="_blank">افتح الجروب في نظام الحسابات عشان تعتمد ←</a>` : ""
   });

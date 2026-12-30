@@ -15,5 +15,7 @@ self.NASEEM = {
   autoWhatsApp: false, // true = confirmations & reminders go out automatically from the linked WhatsApp number
   sdk: "12.3.0",
   recaptchaKey: "6Lf0AAAuAAAAANxzoaSDALo9eejI2af-qQvC3-Kn",
-  aiModels: ["gemini-flash-lite-latest", "gemini-flash-latest"]
+  aiModels: ["gemini-flash-lite-latest", "gemini-flash-latest"],
+  claudeUrl: "https://naseem-claude.abdofawzy8999.workers.dev/", // team-chat AI (Claude via our Cloudflare Worker; Gemini is the fallback)
+  claudeModel: "haiku"
 };
