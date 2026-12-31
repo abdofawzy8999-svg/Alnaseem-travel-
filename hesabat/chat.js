@@ -149,14 +149,15 @@ export function cardSummary(j) {
 export function withClaude(url, getTokens, fallback, model = "haiku") {
   if (!url) return fallback;
   return async (parts, opt) => {
+    let cerr = "";
     try {
       const tk = await getTokens(); const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 60000);
       const r = await fetch(url, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", authorization: "Bearer " + tk.id, ...(tk.ac ? { "x-firebase-appcheck": tk.ac } : {}) }, body: JSON.stringify({ parts, model }) });
       clearTimeout(tm); const j = await r.json().catch(() => ({}));
       if (r.ok && j.text) return j.text;
-      console.warn("claude", r.status, j.error);
-    } catch (e) { console.warn("claude", e); }
-    return fallback(parts, opt);
+      cerr = "Claude " + r.status + (j.error ? " " + j.error : ""); console.warn(cerr);
+    } catch (e) { cerr = "Claude " + (e.name === "AbortError" ? "timeout" : e.message); console.warn("claude", e); }
+    try { return await fallback(parts, opt); } catch (e) { throw new Error(cerr + " | Gemini " + ((e && e.message) || e)); }
   };
 }
 
@@ -199,9 +200,12 @@ export async function compressImg(file, max = 1100, q = .72) {
   const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
   if (!/^data:image\//.test(url)) throw new Error("ابعت صورة بس (مش PDF) في الشات");
   const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-  const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement("canvas");
+  // long screenshots (tickets, receipts) keep their width so the text stays readable
+  const k = Math.min(1, max / im.width, (max * 2.2) / im.height), c = document.createElement("canvas");
   c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", q);
+  let out = c.toDataURL("image/jpeg", q);
+  for (const qq of [.6, .5, .4]) { if (out.length < 700000) break; out = c.toDataURL("image/jpeg", qq); } // stay well under Firestore's 1 MB document limit
+  return out;
 }
 
 /* ---------- the chat ----------
@@ -287,7 +291,8 @@ export function mountChat(root, o) {
       }
       for (const m of list) await o.store.update(m.id, { ai: "done" });
     } catch (e) {
-      for (const m of list) await o.store.update(m.id, { ai: "err" }).catch(() => { });
+      const why = String((e && (e.code || e.message)) || e).slice(0, 160);
+      for (const m of list) await o.store.update(m.id, { ai: "err", aiErr: why }).catch(() => { });
       console.warn("chat ai", e);
     } finally { list.forEach(m => S.busy.delete(m.id)); draw(); }
   }
@@ -330,7 +335,7 @@ export function mountChat(root, o) {
     }
     const wait = !ai && (m.ai === "wait" || m.ai === "run") && (S.busy.has(m.id) || Date.now() - m.at < 120000);
     const tagged = ai && o.me.name && String(m.text || "").includes("@" + o.me.name);
-    return `<div class="tc-m ${mine ? "me" : ""} ${ai ? "ai" : ""}" data-id="${m.id}"${tagged ? ' style="border:2px solid #f39200"' : ""}>${mine && !ai ? "" : `<div class="nm">${esc(m.name || m.by)}</div>`}${m.img ? `<img src="${m.img}" alt="">` : ""}${esc(m.text || "")}${m.advice ? `<br><button class="tc-cp" data-cp="${m.id}">📋 نسخ</button>` : ""}<div class="tm">${tm(m.at)}${m._pending ? " · 🕓 لسه بتتبعت (النت ضعيف)" : ""}${wait ? " · 🤖 بيقرا…" : m.ai === "err" ? ` · <a href="#" data-re="${m.id}">🤖 ماقدرش يقرا — حاول تاني</a>` : !ai && (m.ai === "wait" || m.ai === "run") && !S.busy.has(m.id) && Date.now() - m.at > 120000 ? ` · <a href="#" data-re="${m.id}">🤖 ماردّش — دوس هنا يقرا تاني</a>` : ""}</div></div>`;
+    return `<div class="tc-m ${mine ? "me" : ""} ${ai ? "ai" : ""}" data-id="${m.id}"${tagged ? ' style="border:2px solid #f39200"' : ""}>${mine && !ai ? "" : `<div class="nm">${esc(m.name || m.by)}</div>`}${m.img ? `<img src="${m.img}" alt="">` : ""}${esc(m.text || "")}${m.advice ? `<br><button class="tc-cp" data-cp="${m.id}">📋 نسخ</button>` : ""}<div class="tm">${tm(m.at)}${m._pending ? " · 🕓 لسه بتتبعت (النت ضعيف)" : ""}${wait ? " · 🤖 بيقرا…" : m.ai === "err" ? ` · <a href="#" data-re="${m.id}">🤖 ماقدرش يقرا — حاول تاني</a>${m.aiErr ? `<br><small style="direction:ltr;display:block;color:#a33">${esc(m.aiErr)}</small>` : ""}` : !ai && (m.ai === "wait" || m.ai === "run") && !S.busy.has(m.id) && Date.now() - m.at > 120000 ? ` · <a href="#" data-re="${m.id}">🤖 ماردّش — دوس هنا يقرا تاني</a>` : ""}</div></div>`;
   }
   function draw() {
     const atBottom = L.scrollHeight - L.scrollTop - L.clientHeight < 80;
