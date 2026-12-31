@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=13";
+import * as CH from "./chat.js?v=14";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -321,6 +321,7 @@ function route() {
   else if (p === "daily") viewDaily();
   else if (p === "wa") viewWa();
   else if (p === "recon") viewRecon(id);
+  else if (p === "approve") viewApprove(id);
   else if (p === "notes") viewNotes(id);
   else if (p === "log") { if (!arguments[0]) LOGS = null; viewLog(); }
   else if (p === "backup") { if (!arguments[0]) viewBackups(); }
@@ -3486,9 +3487,22 @@ function viewChat() {
   const onMsg = () => { if (location.hash.startsWith("#/chat")) CH.markSeen(S.email); };
   clearInterval(S.chatSeenT); S.chatSeenT = setInterval(onMsg, 5000);
 }
+// opened from the رحلات app: «راجع واعتمد» on a card → this opens the same card pre-filled in the form
+async function viewApprove(id) {
+  $("#view").innerHTML = `<p class="mut">بنفتح العملية للمراجعة…</p>`;
+  try {
+    const m = await api.chatStore.get(id);
+    if (!m?.card) { toast("الكارت مش موجود"); location.hash = "#/chat"; return; }
+    if (m.card.status !== "pending") { toast(m.card.status === "approved" ? "الكارت ده اتسجل قبل كده ✅" : "الكارت ده مش مستني اعتماد"); location.hash = "#/chat"; return; }
+    const att = m.img ? [{ name: "chat-" + m.id + ".jpg", data: m.img }] : [];
+    S.chatFrom = m.card.fromName || ""; S.backToRihlat = true;
+    applyAI({ ...m.card.j, waId: "chat:" + m.id }, att);
+  } catch (e) { $("#view").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
 async function chatApproved(msgId, ref) {
   try { await CH.markApproved(api.chatStore, msgId, chatMe(), ref, S.chatFrom || ""); } catch (e) { toast("اتسجلت، بس الجروب ماتحدثش: " + e.message); }
   S.chatFrom = "";
+  if (S.backToRihlat) { S.backToRihlat = false; setTimeout(() => { location.href = "../rihlat/#chat"; }, 1500); }
 }
 function chatBadge(n) { const a = $('#nav a[data-h="chat"]'); if (a) a.innerHTML = "💬 جروب الحسابات" + (n ? ` <span class="tag late">${n}</span>` : ""); }
 function chatBadgeStart() {

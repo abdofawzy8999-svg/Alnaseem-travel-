@@ -21,6 +21,7 @@ export function fireStore(F, db) {
     newId: () => F.doc(F.collection(db, CHAT_COL)).id,
     set: (id, d) => F.setDoc(F.doc(db, CHAT_COL, id), d),
     update: (id, d) => F.setDoc(F.doc(db, CHAT_COL, id), d, { merge: true }),
+    get: async id => { const s = await F.getDoc(F.doc(db, CHAT_COL, id)); return s.exists() ? { id, ...s.data() } : null; },
     ctx: async () => { const s = await F.getDoc(F.doc(db, CTX_COL, "main")); return s.exists() ? s.data() : {}; },
     saveCtx: d => F.setDoc(F.doc(db, CTX_COL, "main"), d)
   };
@@ -34,6 +35,7 @@ export function memStore() {
     newId: () => "m" + (++seq) + Math.random().toString(36).slice(2, 6),
     set: async (id, d) => { M.set(id, JSON.parse(JSON.stringify(d))); fire(); },
     update: async (id, d) => { M.set(id, deep(M.get(id) || {}, JSON.parse(JSON.stringify(d)))); fire(); },
+    get: async id => M.has(id) ? { id, ...M.get(id) } : null,
     ctx: async () => ctx, saveCtx: async d => { ctx = d; }
   };
 }
@@ -163,7 +165,7 @@ export function withClaude(url, getTokens, fallback, model = "haiku") {
 
 /* ---------- styles ---------- */
 const CSS = `
-.tc{display:flex;flex-direction:column;height:calc(100dvh - var(--tc-top,140px));min-height:420px;max-width:100%;min-width:0;background:#efeae2;border-radius:12px;overflow:hidden;border:1px solid #ddd}
+.tc{color:#111b21;color-scheme:light;display:flex;flex-direction:column;height:calc(100dvh - var(--tc-top,140px));min-height:420px;max-width:100%;min-width:0;background:#efeae2;border-radius:12px;overflow:hidden;border:1px solid #ddd}
 .tc-hd{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#075e54;color:#fff;font-weight:700}
 .tc-hd small{font-weight:400;opacity:.85}.tc-hd .sp{flex:1}
 .tc-hd button{background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:8px;padding:4px 10px;cursor:pointer;font:inherit;font-size:13px}
@@ -183,6 +185,7 @@ const CSS = `
 .tc-card .bt button,.tc-cp{border:0;border-radius:7px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer;background:#17398f;color:#fff}
 .tc-card .bt .no{background:#fde8e8;color:#c62828}
 .tc-cp{background:#e8eefc;color:#17398f;padding:2px 8px;font-size:12px;margin-top:4px}
+.tc a{color:#2453c7}
 .tc-day{align-self:center;background:#e1f2fb;color:#445;font-size:12px;padding:2px 10px;border-radius:8px;margin:4px 0}
 .tc-wait{align-self:flex-end;font-size:12.5px;color:#556;background:#fff8;padding:3px 9px;border-radius:8px}
 .tc-in{display:flex;gap:6px;align-items:flex-end;padding:8px;background:#f0f2f5;min-width:0}
