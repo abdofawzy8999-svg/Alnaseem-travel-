@@ -58,8 +58,9 @@ async function firebaseApi() {
   if (CFG.recaptchaKey) try { appCheck = AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { }
   const auth = A.getAuth(app);
   let db;
-  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager(), cacheSizeBytes: F.CACHE_SIZE_UNLIMITED }) }); }
-  catch (e) { db = F.initializeFirestore(app, { localCache: F.memoryLocalCache() }); }
+  try { // one tab owns the local cache (the newest one): with several tabs a sleeping background tab could hold back live updates
+    db = F.initializeFirestore(app, { experimentalAutoDetectLongPolling: true, localCache: F.persistentLocalCache({ tabManager: F.persistentSingleTabManager({ forceOwnership: true }), cacheSizeBytes: F.CACHE_SIZE_UNLIMITED }) }); }
+  catch (e) { db = F.initializeFirestore(app, { experimentalAutoDetectLongPolling: true, localCache: F.memoryLocalCache() }); }
   // incremental sync: the big collections are read in full once every few days per device; in between the app
   // starts from the local cache and only asks the server for documents changed since then (_u = server time of the
   // last write). Deletes in these collections are tombstones {_del:true} so other devices learn about them.
