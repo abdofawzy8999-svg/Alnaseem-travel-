@@ -1,6 +1,6 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
 // the team chat module loads only when needed, so the app opens faster
-let CH = null; const loadCH = () => CH ? Promise.resolve(CH) : import("../hesabat/chat.js?v=13").then(m => CH = m);
+let CH = null; const loadCH = () => CH ? Promise.resolve(CH) : import("../hesabat/chat.js?v=14").then(m => CH = m);
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
@@ -940,7 +940,13 @@ function printInvoice(o) {
 /* ---------------- 💬 جروب الحسابات (shared with the accounting system: ../hesabat/chat.js) ---------------- */
 let chatUI = null, chatStore = null, chatBadgeOn = false;
 const getChatStore = () => chatStore = chatStore || CH.fireStore(F, db);
-let myTeamName = "";
+let myTeamName = "", approver = null;
+async function canApproveHere() {
+  if (approver !== null) return approver;
+  if (isAdmin) return approver = true;
+  try { const s = await F.getDoc(F.doc(db, "accUsers", myEmail)); approver = s.exists() && s.data().role === "full"; } catch (e) { approver = false; }
+  return approver;
+}
 function chatName() { return (team[myEmail] && team[myEmail].name) || myTeamName || (me && me.displayName) || myEmail.split("@")[0]; }
 async function openChat() {
   const hb = document.querySelector("#v-app header"); if (hb) $("#t-chat").style.setProperty("--chat-top", hb.getBoundingClientRect().bottom + "px");
@@ -952,8 +958,10 @@ async function openChat() {
     store: getChatStore(), me: { email: myEmail, name: chatName() }, toast,
     ai: CH.withClaude(CFG.claudeUrl, async () => ({ id: await auth.currentUser.getIdToken(), ac: appCheck ? await AC.getToken(appCheck).then(t => t.token).catch(() => "") : "" }),
       async (parts, opt) => (await generateWithFallback(parts, 80000, !!(opt && opt.smart))).response.text(), CFG.claudeModel || "haiku"),
-    canApprove: false,
-    approveHint: isAdmin ? `<a href="../hesabat/#/chat" target="_blank">افتح الجروب في نظام الحسابات عشان تعتمد ←</a>` : ""
+    // owner + full-access users (مروان) approve from here: the card opens pre-filled in the accounting form, save = recorded
+    canApprove: await canApproveHere(),
+    onApprove: m => { location.href = "../hesabat/#/approve/" + m.id; },
+    approveHint: ""
   });
   setInterval(() => { if (!$("#t-chat").hidden) CH.markSeen(myEmail); }, 5000);
 }
