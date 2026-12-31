@@ -270,7 +270,20 @@ export function mountChat(root, o) {
       const parts = [{ text: chatPrompt(ctx, history, list, who, prevImg) }];
       if (prevImg) parts.push({ inlineData: { mimeType: "image/jpeg", data: prevImg.img.split(",")[1] } });
       list.filter(m => m.img).slice(0, 4).forEach(m => parts.push({ inlineData: { mimeType: "image/jpeg", data: m.img.split(",")[1] } }));
-      const ask = async ps => { const t = String(await o.ai(ps, { smart: true })); const a = t.indexOf("{"), b = t.lastIndexOf("}"); return JSON.parse(a >= 0 && b > a ? t.slice(a, b + 1) : t); };
+      const parse = t => {
+        t = String(t).replace(/^\s*```(?:json)?/i, "").replace(/```\s*$/, "").trim();
+        try { return JSON.parse(t); } catch (e) { }
+        const a = t.indexOf("{"), b = t.lastIndexOf("}");
+        if (a >= 0 && b > a) { const u = t.slice(a, b + 1); try { return JSON.parse(u); } catch (e) { try { return JSON.parse(u.replace(/[\u0000-\u001f]+/g, " ")); } catch (e2) { } } }
+        throw new Error("bad JSON");
+      };
+      const ask = async ps => {
+        try { return parse(await o.ai(ps, { smart: true })); }
+        catch (e) { // one more try, asking for short valid JSON
+          const p2 = [{ ...ps[0], text: ps[0].text + "\n\nIMPORTANT: your last answer was not valid JSON. Return ONE valid JSON object only, keep \"thinking\" under 30 words, no line breaks inside strings." }, ...ps.slice(1)];
+          return parse(await o.ai(p2, { smart: true }));
+        }
+      };
       const pick = j => Array.isArray(j.items) ? j.items.filter(x => x && (x.kind === "op" || x.kind === "transfer")) : [];
       const claims = t => /هظبط|هعدل|هسجل|ظبطت|عدلت|سجلت|اتسجل|اتبعت|اتعدل|حالا|حالاً|فورا|فوراً|عدّلت|مظبطها|خليتها/.test(String(t || ""));
       let j = await ask(parts), items = pick(j);
