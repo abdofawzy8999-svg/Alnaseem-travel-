@@ -1,6 +1,6 @@
 import { flightMsg, d24DueUtc } from "./notifier/messages.mjs?v=2";
 // the team chat module loads only when needed, so the app opens faster
-let CH = null; const loadCH = () => CH ? Promise.resolve(CH) : import("../hesabat/chat.js?v=11").then(m => CH = m);
+let CH = null; const loadCH = () => CH ? Promise.resolve(CH) : import("../hesabat/chat.js?v=12").then(m => CH = m);
 const CFG = self.NASEEM, V = CFG.sdk;
 // load all SDK modules in parallel (was one after another = slow start on mobile data)
 const SDK = n => import(`https://www.gstatic.com/firebasejs/${V}/firebase-${n}.js`);
@@ -940,10 +940,12 @@ function printInvoice(o) {
 /* ---------------- 💬 جروب الحسابات (shared with the accounting system: ../hesabat/chat.js) ---------------- */
 let chatUI = null, chatStore = null, chatBadgeOn = false;
 const getChatStore = () => chatStore = chatStore || CH.fireStore(F, db);
-function chatName() { return (team[myEmail] && team[myEmail].name) || (me && me.displayName) || myEmail.split("@")[0]; }
+let myTeamName = "";
+function chatName() { return (team[myEmail] && team[myEmail].name) || myTeamName || (me && me.displayName) || myEmail.split("@")[0]; }
 async function openChat() {
   const hb = document.querySelector("#v-app header"); if (hb) $("#t-chat").style.setProperty("--chat-top", hb.getBoundingClientRect().bottom + "px");
   if (!CH) { $("#chat-box").innerHTML = `<div class="empty">بنفتح الجروب…</div>`; await loadCH(); }
+  if (!myTeamName) { try { const s = await F.getDoc(F.doc(db, "team", myEmail)); myTeamName = (s.exists() && s.data().name) || ""; } catch (e) { } }
   CH.markSeen(myEmail); const b = $("#chat-badge"); if (b) b.hidden = true;
   if (chatUI && $("#chat-box .tc")) return;
   chatUI = CH.mountChat($("#chat-box"), {
