@@ -201,7 +201,7 @@ function entries() {
     if (op.status === "closed") (op.calc?.comms || []).forEach(c => c.acc && E.push({ acc: c.acc, cur: "EGP", amt: -c.amountEGP, date: op.closedDate || date, ref, opId, kind: "comm", text: `عمولة ${TYPES[op.type] || ""} ${who}` }));
   }
   for (const t of S.transfers) {
-    if (t.kind === "manual") { if (t.acc) E.push({ acc: t.acc, cur: t.cur, amt: t.side === "debit" ? num(t.amount) : -num(t.amount), date: t.date, ref: t.no, trId: t.id, kind: "manual", mclose: t.mclose || "", text: `قيد ${t.side === "debit" ? "عليه" : "له"}: ${t.note || ""}` }); }
+    if (t.kind === "manual") { if (t.acc) E.push({ acc: t.acc, cur: t.cur, amt: t.side === "debit" ? num(t.amount) : -num(t.amount), date: t.date, ref: t.no, trId: t.id, kind: "manual", mclose: t.mclose || "", mzero: !!t.mzero, text: `قيد ${t.side === "debit" ? "عليه" : "له"}: ${t.note || ""}` }); }
     else pushMove(E, t, t.date, t.no, null, t.id);
   }
   return E;
@@ -471,7 +471,7 @@ function monthFigures(m, E = entries()) {
   const sm = f => r2(ops.reduce((s, o) => s + (o.calc?.[f] || 0), 0));
   const expAcc = new Set(S.accounts.filter(a => a.kind === "expense").map(a => a.id));
   const ex = E.filter(e => expAcc.has(e.acc) && monthOf(e.date) === m && e.kind !== "cost"), val = e => e.cur === "SAR" ? e.amt * rate : e.amt;
-  const exp = r2(ex.filter(e => !e.mclose).reduce((s, e) => s + val(e), 0)), expFix = r2(ex.filter(e => e.mclose).reduce((s, e) => s + val(e), 0));
+  const exp = r2(ex.filter(e => !e.mclose).reduce((s, e) => s + val(e), 0)), expFix = r2(ex.filter(e => e.mclose && !e.mzero).reduce((s, e) => s + val(e), 0));
   const f = { m, n: ops.length, sale: sm("saleE"), cost: sm("costE"), profit: sm("profit"), comm: sm("commT"), net: sm("net"), exp, expFix };
   f.final = r2(f.net - exp - expFix);
   return f;
@@ -1152,7 +1152,7 @@ function repMonth(el) {
   const ops = S.ops.filter(o => o.status === "closed" && monthOf(o.closedDate || o.date) === repM);
   const byT = Object.keys(TYPES).map(k => { const a = ops.filter(o => o.type === k); return [k, a.length, r2(a.reduce((s, o) => s + (o.calc?.saleE || 0), 0)), r2(a.reduce((s, o) => s + (o.calc?.net || 0), 0))]; }).filter(r => r[1]).sort((a, b) => b[3] - a[3]);
   const expAcc = S.accounts.filter(a => a.kind === "expense"), rate = sarRate();
-  const expBy = expAcc.map(a => [a, r2(E.filter(e => e.acc === a.id && monthOf(e.date) === repM && e.kind !== "cost").reduce((s, e) => s + (e.cur === "SAR" ? e.amt * rate : e.amt), 0))]).filter(x => x[1]);
+  const expBy = expAcc.map(a => [a, r2(E.filter(e => e.acc === a.id && monthOf(e.date) === repM && e.kind !== "cost" && !e.mzero).reduce((s, e) => s + (e.cur === "SAR" ? e.amt * rate : e.amt), 0))]).filter(x => x[1]);
   const row = (t, a, b, cls = "") => `<tr><td>${t}</td><td class="${cls}">${N(a)}</td><td class="mut">${N(b)}</td><td>${pct(a, b)}</td></tr>`;
   el.innerHTML = `<div class="card row"><label style="margin:0">الشهر</label><input type="month" id="mm" value="${repM}" style="width:auto"><span class="mut">مقارنة بـ ${monthName(p.m)}</span></div>
   <div class="grid g2"><div class="card"><h2>${monthName(repM)}</h2><table><tr><th></th><th>الشهر ده</th><th>الشهر اللي قبله</th><th>التغير</th></tr>
@@ -2512,6 +2512,14 @@ async function doMonthClose(m, auto) {
       if (own.salary) { man(a, "credit", own.salary, "راتب المدير"); man(salE.id, "debit", own.salary, "راتب " + own.st.name); }
       if (own.adjT) { man(a, own.adjT > 0 ? "credit" : "debit", own.adjT, own.adjT > 0 ? "مكافأة" : "خصم"); man(salE.id, own.adjT > 0 ? "debit" : "credit", own.adjT, (own.adjT > 0 ? "مكافأة " : "خصم ") + own.st.name); }
       if (c.iv.company) man(a, c.iv.company > 0 ? "credit" : "debit", c.iv.company, c.iv.company > 0 ? "صافي أرباح الشركة" : "خسارة الشركة");
+    }
+    // every expense account goes back to zero for the new month: what it holds was just deducted from this month's profit
+    // (these entries are marked mzero so no report counts them as expenses or as income)
+    {
+      const expIds = new Set(S.accounts.filter(a => a.kind === "expense").map(a => a.id)), sum = {};
+      entries().forEach(e => { if (e.cur === "EGP" && expIds.has(e.acc) && monthOf(e.date) === m && !e.mzero && (!e.mclose || e.mclose === m)) sum[e.acc] = (sum[e.acc] || 0) + e.amt; });
+      W.forEach(w => { if (w.col === "transfers" && w.data.kind === "manual" && expIds.has(w.data.acc)) sum[w.data.acc] = (sum[w.data.acc] || 0) + (w.data.side === "debit" ? 1 : -1) * w.data.amount; });
+      for (const [id, v] of Object.entries(sum)) { const a = r2(v); if (!a) continue; man(id, a > 0 ? "credit" : "debit", a, "تصفير — اتخصم من أرباح الشهر"); W[W.length - 1].data.mzero = true; }
     }
     const n0 = await api.nextNo("tr"); let k = 0;
     W.forEach(w => { if (w.col === "transfers") { w.data.no = k ? `${n0}/${k}` : n0; k++; } });
