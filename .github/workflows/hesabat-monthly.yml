@@ -1,0 +1,45 @@
+name: hesabat-monthly
+on:
+  schedule:
+    - cron: "17 7 1-5 * *"   # ~9:17 AM Cairo on days 1–5: sends last month's report once, as soon as the month is closed
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "YYYY-MM (empty = last month)"
+        required: false
+        default: ""
+      force:
+        description: "1 = send again even if already sent"
+        required: false
+        default: ""
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: hesabat-monthly
+  cancel-in-progress: false
+jobs:
+  monthly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/653351622764/locations/global/workloadIdentityPools/github/providers/github
+          service_account: rihlat-notifier@naseem-rihlat.iam.gserviceaccount.com
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install libraries
+        working-directory: hesabat/notifier
+        run: npm i --no-save --no-package-lock --no-audit --no-fund @google-cloud/firestore@7.11.0 exceljs@4.4.0 nodemailer@6.9.16
+      - name: Monthly report e-mail
+        working-directory: hesabat/notifier
+        env:
+          FIREBASE_PROJECT: naseem-rihlat
+          MONTH: ${{ github.event.inputs.month }}
+          FORCE: ${{ github.event.inputs.force }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: node monthly.mjs
