@@ -56,6 +56,17 @@ const expMap = {};
 for (const e of E) { const a = byId[e.acc]; if (a?.kind !== "expense" || e.mclose || e.kind === "cost" || per((e.date || "").slice(0, 7)) !== M) continue; expMap[a.name] = r2((expMap[a.name] || 0) + (e.cur === "SAR" ? e.amt * rate : e.amt)); }
 const expenses = Object.entries(expMap).filter(([, v]) => v).map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount);
 const rows = (C.rows || []), fixed = (C.fixed || []);
+// detailed petty-expense lines, operations of the month by type, money accounts, end-of-month position (for the PDF)
+const expLines = E.filter(e => byId[e.acc]?.kind === "expense" && !e.mclose && e.kind !== "cost" && per((e.date || "").slice(0, 7)) === M)
+  .map(e => ({ date: e.date || "", acc: byId[e.acc].name, from: byId[e.pair]?.name || "", note: e.note || "", amount: r2(e.cur === "SAR" ? e.amt * rate : e.amt) })).sort((a, b) => a.date.localeCompare(b.date));
+const TYPES = { ticket: "تذاكر طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة الإمارات", umvisa: "تأشيرة عمرة", visa: "تأشيرات دول أخرى", hotel: "فنادق", train: "قطار الحرمين", umrah: "برامج عمرة", shop: "المحل", other: "خدمات أخرى" };
+const opsM = ops.filter(o => o.status === "closed" && per((o.closedDate || o.date || "").slice(0, 7)) === M);
+const byType = Object.entries(opsM.reduce((acc, o) => { const k = o.type || "other", t = acc[k] = acc[k] || { n: 0, sale: 0, cost: 0, net: 0 }; t.n++; t.sale += n(o.calc?.saleE); t.cost += n(o.calc?.costE); t.net += n(o.calc?.net); return acc; }, {}))
+  .map(([k, t]) => ({ name: TYPES[k] || k, n: t.n, sale: r2(t.sale), cost: r2(t.cost), net: r2(t.net) })).sort((a, b) => b.net - a.net);
+const moneyRows = money.map(a => ({ name: a.name, kind: { cash: "خزنة", bank: "بنك / محفظة", custody: "عهدة" }[a.kind], start: startBal(a.id), end: endBal(a.id) })).filter(x => x.start || x.end);
+const posEnd = { recv: 0, pay: 0 };
+for (const a of accounts) { if (["cash", "bank", "custody", "expense", "investor", "equity"].includes(a.kind)) continue; const b = endBal(a.id); if (b > 0) posEnd.recv += b; else posEnd.pay -= b; }
+posEnd.recv = r2(posEnd.recv); posEnd.pay = r2(posEnd.pay);
 const totalExp = r2(n(C.fixT) + n(C.varExp));
 
 /* ---------- Excel ---------- */
@@ -87,7 +98,7 @@ const table = (head, body) => `<table style="border-collapse:collapse;width:100%
 const cells = L => `<tr>${L.map((v, i) => `<td style="padding:6px 10px;border-bottom:1px solid #e5e8f0;${i ? "direction:ltr;text-align:left" : ""}">${i ? f(v) : esc(v)}</td>`).join("")}</tr>`;
 const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;color:#1b2333">
 <h2 style="color:#17398f;margin:0 0 4px">تقرير شهر ${esc(monthAr(M))} — النسيم إبتاح ترافيل</h2>
-<p style="color:#667;margin:0 0 14px">الشهر اتقفل ${C.auto ? "تلقائي" : ""} يوم ${new Date(C.at).toLocaleDateString("ar-EG", { timeZone: "Africa/Cairo" })} — المصروفات والرواتب اتخصمت من الأرباح. الملف المرفق فيه نفس التقرير Excel.</p>
+<p style="color:#667;margin:0 0 14px">الشهر اتقفل ${C.auto ? "تلقائي" : ""} يوم ${new Date(C.at).toLocaleDateString("ar-EG", { timeZone: "Africa/Cairo" })} — المصروفات والرواتب اتخصمت من الأرباح. مرفق التقرير الشامل PDF + ملف Excel.</p>
 <h3 style="color:#17398f">الملخص</h3>${table(["البند", "المبلغ"], [
   tr("عمليات مقفولة (عدد)", C.ops), tr("إجمالي البيع", C.sale), tr("صافي ربح العمليات", C.opsNet, 1),
   tr("− الرواتب (شامل المدير)", C.sal), tr("− الكوميشن", C.com), n(C.adj) ? tr(n(C.adj) > 0 ? "− مكافآت" : "+ خصومات الموظفين", Math.abs(n(C.adj))) : "",
@@ -101,10 +112,54 @@ const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;color:#1
 <h3 style="color:#17398f">المستثمرين</h3>${table(["المستثمر", "أول الشهر", "متوسط رأس المال", "أرباح الشهر", "آخر الشهر"], investors.map(x => cells([x.name, x.start, x.avg, x.pay, x.end])).join(""))}
 <p style="color:#889;font-size:12px">اتبعت تلقائي من نظام حسابات النسيم.</p></div>`;
 
+/* ---------- PDF (full report) — rendered by the Chrome that is installed on the GitHub runner ---------- */
+let pdf = null;
+try {
+  const fs = await import("node:fs"), path = await import("node:path");
+  const root = path.resolve(process.cwd(), "../.."), font = w => { try { return fs.readFileSync(path.join(root, `assets/news/fonts/cairo-arabic-${w}-normal.woff2`)).toString("base64"); } catch (e) { return ""; } };
+  const logo = (() => { try { return "data:image/png;base64," + fs.readFileSync(path.join(root, "hesabat/logo.png")).toString("base64"); } catch (e) { return ""; } })();
+  const ff = [400, 700, 800].map(w => font(w) ? `@font-face{font-family:Cairo;font-weight:${w};src:url(data:font/woff2;base64,${font(w)}) format("woff2")}` : "").join("");
+  const T = (head, body, foot) => `<table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${body}</tbody>${foot ? `<tfoot>${foot}</tfoot>` : ""}</table>`;
+  const R = (L, bold) => `<tr${bold ? ' class="b"' : ""}>${L.map((v, i) => `<td${typeof v === "number" ? ' class="n"' : ""}>${typeof v === "number" ? f(v) : esc(v)}</td>`).join("")}</tr>`;
+  const kpi = (t, v, c) => `<div class="k ${c || ""}"><span>${esc(t)}</span><b>${f(v)}</b><small>جنيه</small></div>`;
+  const page = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><style>${ff}
+  @page{size:A4;margin:14mm 12mm}*{box-sizing:border-box}body{font-family:Cairo,"DejaVu Sans",sans-serif;color:#1b2333;font-size:11.5px;margin:0}
+  header{display:flex;align-items:center;gap:14px;border-bottom:3px solid #f39200;padding-bottom:8px;margin-bottom:12px}header img{height:46px}header h1{font-size:19px;color:#17398f;margin:0}header p{margin:2px 0 0;color:#667;font-size:11px}
+  h2{font-size:14px;color:#17398f;margin:16px 0 6px;border-right:4px solid #f39200;padding-right:8px;break-after:avoid}
+  .kp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.k{border:1px solid #dfe4ef;border-radius:8px;padding:8px}.k span{display:block;color:#667;font-size:10.5px}.k b{font-size:16px;color:#17398f}.k small{color:#889;margin-right:4px}.k.g b{color:#0f8a4b}.k.r b{color:#c62828}
+  table{width:100%;border-collapse:collapse;margin:4px 0 6px;break-inside:auto}tr{break-inside:avoid}th{background:#17398f;color:#fff;padding:5px 6px;text-align:right;font-weight:700;font-size:11px}
+  td{padding:4px 6px;border-bottom:1px solid #e6e9f1}td.n{direction:ltr;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}tr.b td{font-weight:800;background:#f3f6ff}tfoot td{font-weight:800;background:#fff4e0}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.note{color:#778;font-size:10px}footer{margin-top:14px;color:#889;font-size:9.5px;text-align:center}</style></head><body>
+  <header>${logo ? `<img src="${logo}">` : ""}<div><h1>التقرير الشهري الشامل — ${esc(monthAr(M))}</h1><p>النسيم إبتاح ترافيل · اتقفل ${new Date(C.at).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })}${C.auto ? " (تلقائي)" : ""} · كل المبالغ بالجنيه المصري${rate ? ` (الريال محسوب بـ ${rate})` : ""}</p></div></header>
+  <div class="kp">${kpi("إجمالي البيع", C.sale)}${kpi("صافي ربح العمليات", C.opsNet, "g")}${kpi("صافي ربح الشهر", C.P, n(C.P) < 0 ? "r" : "g")}${kpi("نصيب الشركة", C.company, n(C.company) < 0 ? "r" : "g")}</div>
+  <h2>1) الأرباح والخصومات</h2>${T(["البند", "المبلغ"], [R(["عدد العمليات المقفولة", n(C.ops)]), R(["إجمالي البيع", n(C.sale)]), R(["إجمالي التكلفة", n(C.cost)]), R(["صافي ربح العمليات (بعد عمولات العمليات)", n(C.opsNet)], 1),
+    R(["− الرواتب (شامل المدير)", n(C.sal)]), R(["− الكوميشن", n(C.com)]), n(C.adj) ? R([n(C.adj) > 0 ? "− مكافآت الموظفين" : "+ خصومات الموظفين", Math.abs(n(C.adj))]) : "", R(["− المصروفات الثابتة", n(C.fixT)]), R(["− المصروفات المتغيرة والنثريات", n(C.varExp)]),
+    R(["صافي ربح الشهر", n(C.P)], 1), R(["− أرباح المستثمرين", n(C.invPaid)]), R(["نصيب الشركة", n(C.company)], 1)].join(""))}
+  <h2>2) العمليات حسب النوع</h2>${T(["النوع", "العدد", "البيع", "التكلفة", "صافي الربح"], byType.map(x => R([x.name, x.n, x.sale, x.cost, x.net])).join(""), R(["الإجمالي", opsM.length, r2(byType.reduce((s, x) => s + x.sale, 0)), r2(byType.reduce((s, x) => s + x.cost, 0)), r2(byType.reduce((s, x) => s + x.net, 0))]))}
+  <h2>3) رواتب الموظفين والعمولات</h2>${T(["الموظف", "ربح شغله", "النسبة", "الكوميشن", "مكافأة / خصم", "الراتب", "المستحق"], rows.map(r => R([r.name + (r.scheme === "owner" ? " (المدير)" : ""), n(r.done), (n(r.pct) || 0) + "%", n(r.comm), n(r.adjT), n(r.salary), n(r.total)])).join(""), R(["الإجمالي", r2(rows.reduce((s, r) => s + n(r.done), 0)), "", n(C.com), n(C.adj), n(C.sal), r2(rows.reduce((s, r) => s + n(r.total), 0))]))}
+  <p class="note">المستحق = الراتب + الكوميشن ± المكافأة/الخصم، ونازل في حساب كل موظف "له". الكوميشن بالسالب = خصم خسارة.</p>
+  <h2>4) المصروفات</h2><div class="two"><div>${T(["المصروف الثابت", "المبلغ"], fixed.map(x => R([x.name, n(x.amount)])).join("") || R(["—", 0]), R(["الإجمالي", n(C.fixT)]))}</div>
+  <div>${T(["بند المصروف", "المبلغ"], expenses.map(x => R([x.name, x.amount])).join("") || R(["—", 0]), R(["الإجمالي", n(C.varExp)]))}</div></div>
+  ${expLines.length ? T(["التاريخ", "البند", "اتدفع من", "البيان", "المبلغ"], expLines.map(x => R([x.date, x.acc, x.from, x.note, x.amount])).join("")) : ""}
+  <h2>5) المستثمرين</h2>${T(["المستثمر", "رصيده أول الشهر", "متوسط رأس المال", "أرباح الشهر", "رصيده آخر الشهر"], investors.map(x => R([x.name, x.start, x.avg, x.pay, x.end])).join(""), R(["الإجمالي", r2(investors.reduce((s, x) => s + x.start, 0)), r2(investors.reduce((s, x) => s + x.avg, 0)), r2(investors.reduce((s, x) => s + x.pay, 0)), r2(investors.reduce((s, x) => s + x.end, 0))]))}
+  <h2>6) فلوس المالك</h2>${T(["البند", "أول الشهر", "آخر الشهر"], owners.map(o => R([`حساب ${o.name}`, o.start, o.end])).join(""))}
+  <p class="note">حساب المالك = راتب المدير + نصيب الشركة − مصاريفه الشخصية والمسحوبات.</p>
+  <h2>7) الخزن والبنوك والعهد</h2>${T(["الحساب", "النوع", "أول الشهر", "آخر الشهر"], moneyRows.map(x => R([x.name, x.kind, x.start, x.end])).join(""), R(["الإجمالي", "", cashStart, cashEnd]))}
+  <h2>8) المركز المالي آخر الشهر</h2>${T(["البند", "المبلغ"], [R(["الخزن والبنوك والعهد", cashEnd]), R(["فلوس لينا عند العملاء والشركات (عليهم)", posEnd.recv]), R(["فلوس علينا للموردين والموظفين (ليهم)", posEnd.pay]), R(["أرصدة المستثمرين", r2(investors.reduce((s, x) => s + x.end, 0))]), ...owners.map(o => R([`حساب ${o.name}`, o.end])), R(["الصافي (خزن + لينا − علينا − مستثمرين)", r2(cashEnd + posEnd.recv - posEnd.pay - investors.reduce((s, x) => s + x.end, 0))], 1)].join(""))}
+  <footer>تقرير آلي من نظام حسابات النسيم — ${esc(cairoDay)}</footer></body></html>`;
+  const pp = (await import("puppeteer-core")).default;
+  const br = await pp.launch({ executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome", args: ["--no-sandbox", "--disable-gpu"] });
+  const pg = await br.newPage(); await pg.setContent(page, { waitUntil: "load" }); await pg.evaluate(() => document.fonts.ready);
+  pdf = Buffer.from(await pg.pdf({ format: "A4", printBackground: true, margin: { top: "14mm", bottom: "14mm", left: "12mm", right: "12mm" }, displayHeaderFooter: true, headerTemplate: "<span></span>", footerTemplate: '<div style="font-size:8px;width:100%;text-align:center;color:#999"><span class="pageNumber"></span> / <span class="totalPages"></span></div>' }));
+  await br.close();
+  if (process.env.PDF_OUT) fs.writeFileSync(process.env.PDF_OUT, pdf);
+  console.log("pdf", pdf.length, "bytes");
+} catch (e) { console.log("PDF failed (the e-mail goes without it):", e.message); }
+
 const mailer = nodemailer.createTransport({ service: "gmail", auth: { user: MAIL_USER, pass: MAIL_PASS } });
 await mailer.sendMail({
   from: `"حسابات النسيم" <${MAIL_USER}>`, to: TO.join(","), subject: `تقرير شهر ${monthAr(M)} — الأرباح والرواتب والمصروفات والمستثمرين`, html,
-  attachments: [{ filename: `تقرير-${M}.xlsx`, content: xlsx }]
+  attachments: [...(pdf ? [{ filename: `التقرير-الشامل-${M}.pdf`, content: pdf, contentType: "application/pdf" }] : []), { filename: `تقرير-${M}.xlsx`, content: xlsx }]
 });
 await closeRef.set({ emailedAt: Date.now(), emailedTo: TO }, { merge: true });
 console.log(`report ${M} sent to ${TO.join(", ")}`);
