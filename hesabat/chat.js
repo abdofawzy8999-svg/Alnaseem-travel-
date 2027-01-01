@@ -111,7 +111,7 @@ ${(ctx.openOps || []).join("\n") || "(none)"}
 Existing accounts (name|kind) — when a person/company/treasury matches, use EXACTLY that name, otherwise write the new name as said:
 ${(ctx.accList || []).join("\n") || "(none)"}
 Kinds: cash=treasury, bank=bank/wallet, custody=money held by an employee, customer, company, supplier, partner=commission earner, expense.
-${ctx.rules ? `Office rules learned from the accountant's corrections (follow strictly):\n${ctx.rules}\n` : ""}
+${ctx.glossary ? `GLOSSARY of this office's WhatsApp group (learned from the real group compared with how the accountant recorded each entry — follow it):\n${ctx.glossary}\n` : ""}${ctx.rules ? `Office rules learned from the accountant's corrections (follow strictly):\n${ctx.rules}\n` : ""}${(ctx.examples || []).length ? `WORKED EXAMPLES — real group messages and the item the accountant recorded for each (copy this style and these exact account names):\n${ctx.examples.map(e => `MESSAGE:\n${e.msg}\nITEM: ${JSON.stringify(e.item)}`).join("\n---\n")}\n` : ""}
 Return ONLY JSON:
 {"thinking":"...","rule":"","action":"none|reply|ask|entry|advice","reply":"<Arabic message to post in the group, '' for none/advice>","amount":0,"cur":"EGP","items":[ ... ]}
 Each item is one of:

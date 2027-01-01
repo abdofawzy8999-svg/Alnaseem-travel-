@@ -1,6 +1,6 @@
 // نظام حسابات النسيم - إبتاح ترافيل
 // Firestore collections: accUsers, accounts, ops, transfers, accFiles, comms, accMeta
-import * as CH from "./chat.js?v=14";
+import * as CH from "./chat.js?v=15";
 const CFG = self.NASEEM || {};
 const OWNER = (CFG.ownerEmail || "").toLowerCase();
 const DEMO = new URLSearchParams(location.search).has("demo");
@@ -1400,7 +1400,7 @@ function applyAI(j, att = []) {
    (accMeta/aiRules) that are added to every AI prompt, so it keeps learning the office's way of writing.
    ==================================================================================== */
 const WAQ = () => S.meta?.waQueue?.items || [];
-const aiRulesTxt = () => { const r = (S.meta?.aiRules?.text || "").trim(); return r ? `Office rules learned from the accountant's corrections (follow them strictly):\n${r}\n` : ""; };
+const aiRulesTxt = () => { const r = (S.meta?.aiRules?.text || "").trim(), g = (S.meta?.aiTrain?.glossary || "").trim(); return (g ? `Office WhatsApp-group glossary (learned from the real group and the recorded entries):\n${g}\n` : "") + (r ? `Office rules learned from the accountant's corrections (follow them strictly):\n${r}\n` : ""); };
 const hashStr = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 async function waSave(items, seen) {
   const d = { items: items.slice(-300) }; if (seen) d.seen = seen.slice(-4000); else d.seen = S.meta?.waQueue?.seen || [];
@@ -3530,7 +3530,7 @@ function chatCtxData() {
     return [o.no, TYPES[o.type] || "", o.details?.pax || "", accName(o.customer), r2(c.saleE || 0), r2(paid), r2((c.saleE || 0) - paid)].join("|");
   });
   const approvers = ["عبدالرحمن"].concat((S.users || []).filter(u => u.role === "full").map(u => staffBy(u.staffId)?.name || u.name || u.id.split("@")[0]));
-  return { accList, recv, cred, openOps, approvers, staff: (S.staff || []).filter(x => !x.off).map(x => x.name), staffEmails, rules: (S.meta?.aiRules?.text || "").trim() };
+  return { accList, recv, cred, openOps, approvers, staff: (S.staff || []).filter(x => !x.off).map(x => x.name), staffEmails, rules: (S.meta?.aiRules?.text || "").trim(), glossary: (S.meta?.aiTrain?.glossary || "").trim(), examples: (S.meta?.aiTrain?.examples || []).slice(0, 30) };
 }
 function chatCtxSoon() {
   if (S.role !== "full" || DEMO && !window.__ctxOn) return;
