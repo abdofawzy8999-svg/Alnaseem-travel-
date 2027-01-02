@@ -791,6 +791,7 @@ document.addEventListener("click", async e => {
 const OP_TYPES = { ticket: "تذكرة طيران", svisa: "تأشيرة سياحية السعودية", uaevisa: "تأشيرة الإمارات", umvisa: "تأشيرة عمرة", visa: "تأشيرة", hotel: "فندق", umrah: "عمرة / برنامج", fx: "صرافة", other: "أخرى", shop: "زيادة / عجز" };
 const TIERS = [[25000, 25], [20000, 20], [15000, 15], [10000, 10], [5000, 5]];
 const nf = v => (Math.round((+v || 0) * 100) / 100).toLocaleString("en-US");
+let workErr = null;
 let workMonth = new Date(Date.now() + 2 * H).toISOString().slice(0, 7), workUnsub = null, workOps = [], workStaff = null, allStaff = [], workWho = "";
 // same as the accounting system: everything from the system start (end of Nov 2026) until 31 Dec counts as December 2026
 const mOf = d => { const m = (d || "").slice(0, 7); return m && m < "2026-12" ? "2026-12" : m; };
@@ -808,11 +809,11 @@ async function loadWork() {
         const st = await F.getDocs(F.query(F.collection(db, "staff"), F.where("email", "==", auth.currentUser.email)));
         workStaff = st.docs[0] ? Object.assign({ id: st.docs[0].id }, st.docs[0].data()) : null;
       }
-    } catch (_) { workStaff = null; }
+    } catch (e) { workStaff = null; workErr = e; }
     const q = isAdmin ? F.collection(db, "ops") : F.query(F.collection(db, "ops"), F.where("staffEmails", "array-contains", myEmail));
     workUnsub = F.onSnapshot(q, snap => {
-      workOps = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(o => !o._del); drawWork();
-    }, err => { console.warn(err); box.innerHTML = `<div class="empty">حسابك لسه مش مربوط بموظف في سيستم الحسابات. اطلب من الإدارة تكتب إيميلك (${esc(myEmail)}) في بيانات الموظف.</div>`; });
+      workErr = null; workOps = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(o => !o._del); drawWork();
+    }, err => { console.warn(err); workUnsub = null; workErr = err; if (/resource-exhausted|quota/i.test(String(err && (err.code || err.message)))) { box.innerHTML = `<div class="empty">⚠️ السيرفر واقف مؤقتاً (اتخطينا حد القراءة اليومي المجاني). هيرجع لوحده الساعة 10 الصبح — افتح التطبيق تاني بعدها.</div>`; return; } box.innerHTML = `<div class="empty">حسابك لسه مش مربوط بموظف في سيستم الحسابات. اطلب من الإدارة تكتب إيميلك (${esc(myEmail)}) في بيانات الموظف.</div>`; });
   } else drawWork();
 }
 // one person's numbers for the selected month
@@ -839,6 +840,7 @@ function workCalc(st, ops, own = false) {
 }
 function drawWork() {
   const box = $("#work-box"); if (!box) return;
+  if (!workUnsub && workErr) { loadWork(); return; }
   const months = [...new Set([workMonth, ...workOps.map(o => mOf(o.closedDate || o.date)).filter(Boolean)])].sort().reverse();
   const monthSel = `<select id="work-m" style="width:auto">${months.map(m => `<option value="${m}" ${m === workMonth ? "selected" : ""}>${m}${m === "2026-12" ? " (من أول السيستم)" : ""}</option>`).join("")}</select>`;
   const whoSel = isAdmin && allStaff.length ? `<select id="work-who" style="width:auto">
