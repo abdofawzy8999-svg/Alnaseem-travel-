@@ -58,8 +58,10 @@ async function firebaseApi() {
   if (CFG.recaptchaKey) try { appCheck = AC.initializeAppCheck(app, { provider: new AC.ReCaptchaEnterpriseProvider(CFG.recaptchaKey), isTokenAutoRefreshEnabled: true }); } catch (e) { }
   const auth = A.getAuth(app);
   let db;
-  try { // cache shared by all tabs of this site (single-tab mode made hesabat + rihlat, same site, fight over it and stop syncing)
-    db = F.initializeFirestore(app, { experimentalAutoDetectLongPolling: true, localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager(), cacheSizeBytes: F.CACHE_SIZE_UNLIMITED }) }); }
+  try { // device cache owned by ONE tab, never stolen (rihlat keeps no cache, so they don't fight). A second tab, or a new tab
+    // while an old one is frozen in the background on a phone, falls back to memory and reads everything fresh instead of
+    // waiting forever for the other tab (that's what the shared multi-tab mode did with many tabs open on mobile)
+    db = F.initializeFirestore(app, { experimentalAutoDetectLongPolling: true, localCache: F.persistentLocalCache({ tabManager: F.persistentSingleTabManager({ forceOwnership: false }), cacheSizeBytes: F.CACHE_SIZE_UNLIMITED }) }); }
   catch (e) { db = F.initializeFirestore(app, { experimentalAutoDetectLongPolling: true, localCache: F.memoryLocalCache() }); }
   // incremental sync: the big collections are read in full once every few days per device; in between the app
   // starts from the local cache and only asks the server for documents changed since then (_u = server time of the
@@ -73,7 +75,7 @@ async function firebaseApi() {
     try { last = +localStorage.getItem(key) || 0; } catch (e) { }
     const put = d => { const [o, u] = unpack(d); base.set(d.id, o); if (u > maxU) maxU = u; };
     const emit = () => cb([...base.values()].filter(o => !o._del));
-    if (last && Date.now() - last < 3 * 864e5) { try { const s = await F.getDocsFromCache(C); s.docs.forEach(put); inc = s.size > 0; } catch (e) { } }
+    if (last && Date.now() - last < 3 * 864e5) { try { const s = await Promise.race([F.getDocsFromCache(C), new Promise((_, r) => setTimeout(() => r(new Error("cache slow")), 5000))]); s.docs.forEach(put); inc = s.size > 0; } catch (e) { base.clear(); maxU = 0; } }
     if (inc) {
       const since = maxU ? maxU - 6e5 : last - 36e5; emit();
       F.onSnapshot(F.query(C, F.where("_u", ">", F.Timestamp.fromMillis(since))), s => { s.docChanges().forEach(ch => { if (ch.type !== "removed") put(ch.doc); }); emit(); }, err(col));
